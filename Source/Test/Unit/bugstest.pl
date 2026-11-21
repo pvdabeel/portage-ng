@@ -174,6 +174,9 @@ test(fold_newest_wins_and_consumes_pages,
   % package view: both bugs, newest first; only 900002 still open
   bugs:package_bugs('dev-libs', foo, [900002, 900001]),
   bugs:open_package_bugs('dev-libs', foo, [900002]),
+  bugs:open_package_rows('dev-libs', foo, FooRows),
+  memberchk(row(900002, _, _), FooRows),
+  \+ memberchk(row(900001, _, _), FooRows),
   bugs:atom_version_bugs('dev-libs', foo, version([1,2,3],'',4,0,[],0,'1.2.3'), [900002]),
   % rebuilding with no pending pages keeps the store as is
   bugs:build_cache(Dir, Qlf, Count2),

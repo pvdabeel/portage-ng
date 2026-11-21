@@ -29,11 +29,13 @@ type declared in `Source/Knowledge/repository.pl`):
   2. Consumers. `--search-bugs` (`bugs:check/1`) searches the local
      store first and falls back to the live REST quicksearch (or goes
      straight to REST) per `config:bugzilla_search/1`. The `--graph` bugs
-     page (`Source/Application/Output/Grapher/tracker.pl`) and the plan
-     printer's domain-assumption annotation use `bugs:package_bugs/3` and
-     `bugs:entry_bugs/2`, which join the `bug_atom/4` index (package atoms
+     page (`Source/Application/Output/Grapher/tracker.pl`) and
+     `bugs:entry_bugs/2` join the `bug_atom/4` index (package atoms
      extracted from bug summaries and `cf_stabilisation_atoms`) against
-     tree entries.
+     tree entries. Plan annotation does not: `bugs:open_package_rows/3`
+     reads `Knowledge/bugs-open.idx`, a package-keyed list of open bugs
+     rebuilt whenever it is older than `bugs.qlf`, so a pretend does not
+     load the full store.
 
 Hot store (module `bugsdata`, dynamic, populated from bugs.qlf):
 
@@ -48,14 +50,17 @@ Hot store (module `bugsdata`, dynamic, populated from bugs.qlf):
 :- use_module(library(uri)).
 :- use_module(library(http/json)).
 :- use_module(library(http/http_open)).
+:- use_module(library(fastrw)).
 
 % =============================================================================
 %  BUGS declarations
 % =============================================================================
 
 :- dynamic bugs:loaded/0.
+:- dynamic bugs:open_index_loaded/0.
 :- dynamic bugs:cache_file_override/1.
 :- dynamic bugs:location_override/1.
+:- dynamic bugs:pkg_open/3.
 
 :- dynamic bugsdata:bug/12.
 :- dynamic bugsdata:bug_atom/4.
@@ -153,6 +158,17 @@ bugs:cache_file(File) :-
 bugs:raw_file(Qlf, Raw) :-
   file_name_extension(Base, _, Qlf),
   file_name_extension(Base, raw, Raw).
+
+
+%! bugs:open_index_file(-File) is det.
+%
+% Package index of open bugs, beside the qcompiled store
+% (`bugs-open.idx` for `Knowledge/bugs.qlf`).
+
+bugs:open_index_file(File) :-
+  bugs:cache_file(Qlf),
+  file_directory_name(Qlf, Dir),
+  os:compose_path(Dir, 'bugs-open.idx', File).
 
 
 %! bugs:bug_url(+Id, -URL) is det.
@@ -874,7 +890,8 @@ bugs:write_store(Qlf) :-
   catch(qcompile(Raw), E,
         ( bugs:error_text(E, Text),
           message:warning(['bugs: qcompile failed: ', Text]),
-          catch(load_files(Raw, []), _, true) )).
+          catch(load_files(Raw, []), _, true) )),
+  bugs:refresh_open_index.
 
 
 %! bugs:detach_store_file(+Raw) is det.
@@ -959,7 +976,9 @@ bugs:ensure_loaded_locked :-
 bugs:clear_facts :-
   retractall(bugsdata:bug(_,_,_,_,_,_,_,_,_,_,_,_)),
   retractall(bugsdata:bug_atom(_,_,_,_)),
-  retractall(bugs:loaded).
+  retractall(bugs:pkg_open(_,_,_)),
+  retractall(bugs:loaded),
+  retractall(bugs:open_index_loaded).
 
 
 % -----------------------------------------------------------------------------
@@ -1046,6 +1065,131 @@ bugs:atom_version_bugs(C, N, Ver, Ids) :-
   bugs:ensure_loaded,
   findall(Id, bugsdata:bug_atom(Id, C, N, Ver), Ids0),
   sort(0, @>, Ids0, Ids).
+
+
+%! bugs:open_package_rows(+C, +N, -Rows) is det.
+%
+% Open bugs naming package C/N, newest id first. Each row is
+% `row(Id, Version, Summary)`; Version is the atom's `version/7` or
+% `version_none`. One bug that names several versions contributes one
+% row per version. Reads the package index (`bugs:pkg_open/3`) and does
+% not load `bugs.qlf`.
+
+bugs:open_package_rows(C, N, Rows) :-
+  bugs:ensure_open_index,
+  ( bugs:pkg_open(C, N, Rows) -> true ; Rows = [] ).
+
+
+%! bugs:ensure_open_index is det.
+%
+% Idempotent load of the open-bug package index. A current
+% `bugs-open.idx` is read on its own; otherwise the full store is loaded
+% once, the index is rebuilt from it and written back.
+
+bugs:ensure_open_index :-
+  bugs:open_index_loaded, !.
+bugs:ensure_open_index :-
+  with_mutex(bugs_store, bugs:ensure_open_index_locked).
+
+
+bugs:ensure_open_index_locked :-
+  bugs:open_index_loaded, !.
+bugs:ensure_open_index_locked :-
+  ( bugs:open_index_current,
+    catch(bugs:load_open_index, _, fail)
+  -> true
+  ; bugs:ensure_loaded_locked,
+    bugs:rebuild_open_index,
+    catch(bugs:save_open_index, _, true)
+  ),
+  retractall(bugs:open_index_loaded),
+  assertz(bugs:open_index_loaded).
+
+
+%! bugs:open_index_current is semidet.
+%
+% The package index exists and is at least as new as the qcompiled store.
+
+bugs:open_index_current :-
+  \+ bugs:cache_file_override(_),
+  bugs:cache_file(Qlf),
+  bugs:open_index_file(Idx),
+  exists_file(Qlf),
+  exists_file(Idx),
+  time_file(Idx, Ti),
+  time_file(Qlf, Tq),
+  Ti >= Tq.
+
+
+%! bugs:rebuild_open_index is det.
+%
+% Group the in-memory store's open bugs by package into `bugs:pkg_open/3`.
+% Requires the hot store to be loaded already.
+
+bugs:rebuild_open_index :-
+  retractall(bugs:pkg_open(_,_,_)),
+  findall((C-N)-row(Id, Ver, Summary),
+          ( bugsdata:bug(Id, _, _, Status, _, _, _, _, _, _, _, Summary),
+            bugs:open_status(Status),
+            bugsdata:bug_atom(Id, C, N, Ver) ),
+          Pairs),
+  keysort(Pairs, Sorted),
+  group_pairs_by_key(Sorted, Groups),
+  forall(member((C-N)-Rows0, Groups),
+         ( sort(0, @>=, Rows0, Rows),
+           assertz(bugs:pkg_open(C, N, Rows)) )).
+
+
+%! bugs:refresh_open_index is det.
+%
+% Rebuild and persist the package index from the store just written.
+% Skipped for a test store (cache file override) and for an empty store,
+% so a failed qcompile cannot replace a good index with an empty one.
+
+bugs:refresh_open_index :-
+  bugs:cache_file_override(_), !.
+bugs:refresh_open_index :-
+  \+ bugsdata:bug(_,_,_,_,_,_,_,_,_,_,_,_), !.
+bugs:refresh_open_index :-
+  bugs:rebuild_open_index,
+  catch(bugs:save_open_index, _, true),
+  retractall(bugs:open_index_loaded),
+  assertz(bugs:open_index_loaded).
+
+
+%! bugs:save_open_index is det.
+%
+% Write `bugs:pkg_open/3` to the index file. One `fast_write` term, a
+% list, so a later `fast_read` is a single call. Not written for a test
+% store.
+
+bugs:save_open_index :-
+  bugs:cache_file_override(_), !.
+bugs:save_open_index :-
+  bugs:open_index_file(File),
+  file_directory_name(File, Dir),
+  ( exists_directory(Dir) -> true ; make_directory_path(Dir) ),
+  findall(pkg_open(C, N, Rows), bugs:pkg_open(C, N, Rows), Terms),
+  setup_call_cleanup(
+    open(File, write, Out, [type(binary)]),
+    fast_write(Out, Terms),
+    close(Out)).
+
+
+%! bugs:load_open_index is det.
+%
+% Replace `bugs:pkg_open/3` with the contents of the index file.
+
+bugs:load_open_index :-
+  bugs:open_index_file(File),
+  setup_call_cleanup(
+    open(File, read, In, [type(binary)]),
+    fast_read(In, Terms),
+    close(In)),
+  is_list(Terms),
+  retractall(bugs:pkg_open(_,_,_)),
+  forall(member(pkg_open(C, N, Rows), Terms),
+         assertz(bugs:pkg_open(C, N, Rows))).
 
 
 %! bugs:search_local(+Term, -Bugs) is det.

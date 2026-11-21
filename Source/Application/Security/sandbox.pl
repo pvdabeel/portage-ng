@@ -366,6 +366,7 @@ sandbox:safe_primitive(bugs:bug_detail(_,_)).
 sandbox:safe_primitive(bugs:is_open(_)).
 sandbox:safe_primitive(bugs:package_bugs(_,_,_)).
 sandbox:safe_primitive(bugs:open_package_bugs(_,_,_)).
+sandbox:safe_primitive(bugs:open_package_rows(_,_,_)).
 sandbox:safe_primitive(bugs:entry_bugs(_,_)).
 sandbox:safe_primitive(bugs:atom_version_bugs(_,_,_,_)).
 sandbox:safe_primitive(bugs:search_local(_,_)).

@@ -1338,19 +1338,18 @@ warning:print_entry_known_bugs(Repo://Entry) :-
 warning:print_known_bugs(C, N, Ver) :-
   ( config:bugzilla_annotate(true),
     catch(bugs:cache_available, _, fail),
-    catch(bugs:open_package_bugs(C, N, Ids), _, fail),
-    Ids \== [] ->
-      warning:rank_known_bugs(Ids, C, N, Ver, Ranked),
+    catch(bugs:open_package_rows(C, N, Rows), _, fail),
+    Rows \== [] ->
+      warning:rank_open_rows(Rows, Ver, Ranked),
       warning:known_bugs_prefix(3, Ranked, Shown),
-      length(Ids, Total),
+      length(Ranked, Total),
       message:color(darkgray),
       ( Total =:= 1 ->
           format('  Known open bug:~n', [])
       ; format('  Known open bugs (~w, showing ~w):~n', [Total, 3])
       ),
-      forall(member(Id, Shown),
-             ( bugs:bug(Id, _, _, _, Summary),
-               bugs:bug_url(Id, Url),
+      forall(member(row(Id, _, Summary), Shown),
+             ( bugs:bug_url(Id, Url),
                format('    #~w  ~w~n', [Id, Summary]),
                format('           ~w~n', [Url]) )),
       message:color(normal)
@@ -1369,6 +1368,54 @@ warning:rank_known_bugs(Ids, C, N, Ver, Ranked) :-
   findall(Id, ( member(Id, Ids), memberchk(Id, Exact) ), First),
   findall(Id, ( member(Id, Ids), \+ memberchk(Id, Exact) ), Rest),
   append(First, Rest, Ranked).
+
+
+%! warning:rank_open_rows(+Rows, +Ver, -Ranked)
+%
+% As rank_known_bugs/5, over `row(Id, Version, Summary)` terms from the
+% open-bug package index. Rows naming exactly Ver come first. A bug that
+% names several versions is kept once, at its first (best) row.
+
+warning:rank_open_rows(Rows, version_none, Ranked) :-
+  !,
+  warning:unique_bug_rows(Rows, Ranked).
+warning:rank_open_rows(Rows, Ver, Ranked) :-
+  warning:rows_by_version(Rows, Ver, Exact, Rest),
+  append(Exact, Rest, Ordered),
+  warning:unique_bug_rows(Ordered, Ranked).
+
+
+%! warning:rows_by_version(+Rows, +Ver, -Exact, -Rest)
+%
+% Splits Rows into those whose version is Ver and the others, preserving
+% order inside each group.
+
+warning:rows_by_version([], _, [], []).
+warning:rows_by_version([Row|Rest], Ver, Exact, Other) :-
+  ( Row = row(_, Ver, _) ->
+      Exact = [Row|Exact1],
+      Other = Other1
+  ; Exact = Exact1,
+    Other = [Row|Other1]
+  ),
+  warning:rows_by_version(Rest, Ver, Exact1, Other1).
+
+
+%! warning:unique_bug_rows(+Rows, -Unique)
+%
+% Drops later rows that repeat an id, keeping the first.
+
+warning:unique_bug_rows(Rows, Unique) :-
+  warning:unique_bug_rows_(Rows, [], Unique).
+
+
+warning:unique_bug_rows_([], _, []).
+warning:unique_bug_rows_([row(Id, _, _)|Rest], Seen, Out) :-
+  memberchk(Id, Seen), !,
+  warning:unique_bug_rows_(Rest, Seen, Out).
+warning:unique_bug_rows_([Row|Rest], Seen, [Row|Out]) :-
+  Row = row(Id, _, _),
+  warning:unique_bug_rows_(Rest, [Id|Seen], Out).
 
 
 %! warning:known_bugs_prefix(+N, +List, -Prefix)
