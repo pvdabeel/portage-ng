@@ -234,7 +234,9 @@ action:execute_world_plan([Step|Rest]) :-
 %! action:execute_world_step(+Step) is det.
 %
 % Processes a single plan step (list of rules), executing world
-% side effects for any rule whose head is world(Atom):Action.
+% side effects for any rule whose head is world(Atom):Action. The world
+% operation lives in the builder, which a prove-and-print request has
+% not loaded yet.
 
 action:execute_world_step([]) :- !.
 
@@ -244,6 +246,7 @@ action:execute_world_step([Rule|Rest]) :-
     Core = world(Atom):Action,
     memberchk(Action, [register, unregister]) ->
       ( is_list(Ctx0) -> Ctx = Ctx0 ; Ctx = [] ),
+      loader:ensure(build),
       builder:execute_world(Action, Atom, Ctx)
   ; true
   ),

@@ -174,10 +174,12 @@ interface:dispatch_request(_, _, Options) :-
 
 %! interface:ensure_for_request(+Flag, +Options) is det.
 %
-% Load the capability groups the selected action needs. Pretend and
-% merge stay on the resolver. Build, graph and the shell load the
-% groups that used to start with every standalone process. Explain
-% loads the language-model groups only when an explain mode is set.
+% Load the capability groups the selected action needs. A standalone
+% merge or unmerge executes the plan, so those load the builder unless
+% `--pretend` is set. Other modes, and pretend, stay on the resolver.
+% Build, graph and the shell load the groups that used to start with
+% every standalone process. Explain loads the language-model groups
+% only when an explain mode is set.
 
 interface:ensure_for_request(shell, _) :-
   !,
@@ -199,12 +201,30 @@ interface:ensure_for_request(Flag, _) :-
   !,
   loader:ensure(llm).
 interface:ensure_for_request(Flag, Options) :-
+  memberchk(Flag, [merge, unmerge]),
+  \+ memberchk(pretend(true), Options),
+  interface:get_mode(standalone),
+  !,
+  loader:ensure(build),
+  interface:ensure_explain(Flag, Options).
+interface:ensure_for_request(Flag, Options) :-
+  interface:ensure_explain(Flag, Options),
+  !.
+interface:ensure_for_request(_, _).
+
+
+%! interface:ensure_explain(+Flag, +Options) is det.
+%
+% Load the language-model groups when this request asked for an
+% explanation. Succeeds without loading anything otherwise.
+
+interface:ensure_explain(Flag, Options) :-
   memberchk(Flag, [merge, update, fetchonly, fetchall, shellrun, upgrade]),
   memberchk(explain(Explain), Options),
   Explain \== none,
   !,
   loader:ensure(llm).
-interface:ensure_for_request(_, _).
+interface:ensure_explain(_, _).
 
 
 % -----------------------------------------------------------------------------

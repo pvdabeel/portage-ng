@@ -110,14 +110,17 @@ action:process_unmerge(ArgsSets, Options) :-
 
 %! action:run_build_with_ci_guard(+Proposal, +Options) is det.
 %
-% Runs `builder:build/1` with an exception guard. In `--ci` mode any
-% uncaught exception is converted to exit status 3 so the silent-failure
-% class of bug -- "pipeline exited 0 but the build clearly didn't
-% finish" -- cannot escape via the uncaught-exception path either.
-% Outside `--ci` the exception is re-raised so interactive users still
-% see the full stack trace.
+% Loads the builder groups, then runs `builder:build/1` with an
+% exception guard. Dispatch loads them for a standalone merge; this load
+% covers a caller that reaches the build without that dispatch. In
+% `--ci` mode any uncaught exception is converted to exit status 3 so
+% the silent-failure class of bug -- "pipeline exited 0 but the build
+% clearly didn't finish" -- cannot escape via the uncaught-exception
+% path either. Outside `--ci` the exception is re-raised so interactive
+% users still see the full stack trace.
 
 action:run_build_with_ci_guard(Proposal, Options) :-
+  loader:ensure(build),
   catch(builder:build(Proposal), Err, action:handle_build_exception(Err, Options)).
 
 

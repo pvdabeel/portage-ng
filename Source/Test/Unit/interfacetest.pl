@@ -225,6 +225,52 @@ test(process_build_pretend_does_not_execute) :-
       unwrap_predicate(builder:build/1, test_bb)
     )).
 
+% A bare package name is the merge catch-all. In standalone that
+% catch-all executes, so the builder groups load. `--pretend` and a
+% non-standalone mode only prove and print.
+test(standalone_merge_loads_builder) :-
+  ensured_for(standalone, merge, [merge(true)], Caps),
+  Caps == [build].
+
+test(standalone_unmerge_loads_builder) :-
+  ensured_for(standalone, unmerge, [unmerge(true)], Caps),
+  Caps == [build].
+
+test(pretend_merge_stays_on_resolver) :-
+  ensured_for(standalone, merge, [merge(true), pretend(true)], Caps),
+  Caps == [].
+
+test(client_merge_stays_on_resolver) :-
+  ensured_for(client, merge, [merge(true)], Caps),
+  Caps == [].
+
+test(standalone_merge_explain_loads_builder_and_llm) :-
+  ensured_for(standalone, merge, [merge(true), explain(why)], Caps),
+  Caps == [build, llm].
+
+test(update_explain_loads_llm_only) :-
+  ensured_for(standalone, update, [update(true), explain(why)], Caps),
+  Caps == [llm].
+
+test(run_build_loads_builder_before_build) :-
+  setup_call_cleanup(
+    ( nb_setval(build_seq, []),
+      wrap_predicate(loader:ensure(Cap), test_rbe, _,
+                     ( Cap == build,
+                       nb_getval(build_seq, S0),
+                       nb_setval(build_seq, [ensure|S0]) )),
+      wrap_predicate(builder:build(_), test_rbb, _,
+                     ( nb_getval(build_seq, S1),
+                       nb_setval(build_seq, [build|S1]) ))
+    ),
+    action:run_build_with_ci_guard([goal], []),
+    ( unwrap_predicate(loader:ensure/1, test_rbe),
+      unwrap_predicate(builder:build/1, test_rbb),
+      nb_getval(build_seq, Seq),
+      nb_delete(build_seq)
+    )),
+  reverse(Seq, [ensure, build]).
+
 % No handler triggered -> selection fails (process_requests then reports
 % the unrecognised options and falls through to its catch-all halt(1)).
 test(select_fails_on_unrecognised_options, [fail]) :-
@@ -246,6 +292,27 @@ test(print_help_lists_declared_flags) :-
   ShowCol =:= AskCol,
   ModeCol =:= IpcCol,
   ModeCol =:= ShowCol.
+
+% Records the loader:ensure/1 names issued by ensure_for_request(Flag,
+% Options) while the command-line mode is Mode. Restores the argv cache.
+ensured_for(Mode, Flag, Options, Caps) :-
+  findall(O-A, interface:argv_(O, A), Saved),
+  setup_call_cleanup(
+    ( retractall(interface:argv_(_, _)),
+      assertz(interface:argv_([mode(Mode)], [])),
+      nb_setval(ensured_caps, []),
+      wrap_predicate(loader:ensure(Cap), test_ens, _,
+                     ( nb_getval(ensured_caps, SoFar),
+                       nb_setval(ensured_caps, [Cap|SoFar]) ))
+    ),
+    interface:ensure_for_request(Flag, Options),
+    ( unwrap_predicate(loader:ensure/1, test_ens),
+      nb_getval(ensured_caps, Rev),
+      nb_delete(ensured_caps),
+      retractall(interface:argv_(_, _)),
+      forall(member(O-A, Saved), assertz(interface:argv_(O, A)))
+    )),
+  reverse(Rev, Caps).
 
 help_column(Text, Needle, Col) :-
   split_string(Text, "\n", "", Lines),
