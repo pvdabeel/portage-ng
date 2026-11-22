@@ -240,7 +240,34 @@ no-op them, but today's Portage `ebuild` path relies on them.
 
 ### Binary packages (same contract, different entry)
 
-When `config:use_binpkg/1` is enabled and
+A plan is always made from ebuilds.  A target or a dependency is never
+bound to an entry of the binary package repository, so a package that
+has a binary package gets the same plan as one that has none
+(`target:query_candidate/2`, `acceptance:binpkg_repository/1`).  Whether
+a binary package takes the place of a build from source is decided per
+merge step, when the plan is carried out.
+
+Binary package use is switched in two places:
+
+| **Where** | **Setting** | **Effect** |
+| :--- | :--- | :--- |
+| `Source/config.pl` | `config:use_binpkg(true)` (the default) | Use a matching binary package for every merge step |
+| Host file | `:- retractall(config:use_binpkg(_)).` followed by `config:use_binpkg(false).` | Build from source unless the command line says otherwise |
+| Command line | `--usepkg` (`-k`), `--getbinpkg` (`-g`) | Use a matching binary package in this run, whatever `config:use_binpkg/1` says |
+| Command line | `--usepkg-only` (`-K`), `--getbinpkg-only` (`-G`) | The same, and a step without a matching binary package fails instead of building from source |
+| Command line | `--usepkg-include <atom>` | Use binary packages for this package even when they are switched off |
+| Command line | `--usepkg-exclude <atom>` | Never use a binary package for this package |
+| Command line | `--usepkg-exclude-live` | Never use a binary package for a live ebuild |
+
+The binary package repository is a local `Packages` index, registered in
+the host file (`Source/Config/<host>.local.pl`); without one, none of
+these settings has an effect.  There is no remote host to download
+from, so `--getbinpkg` and `--getbinpkg-only` mean the same as
+`--usepkg` and `--usepkg-only`.  A command line cannot switch binary
+packages off for a whole run when `config:use_binpkg(true)` is set;
+`--usepkg-exclude` does it per package.
+
+When binary packages are switched on and
 `binpkg_exec:available_for/4` finds a USE-/slot-/keyword-compatible
 gpkg, the builder short-circuits the source phase list and drives:
 

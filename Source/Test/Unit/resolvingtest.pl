@@ -545,6 +545,67 @@ test(assumes_issue_with_model_not_the_install) :-
 
 
 % -----------------------------------------------------------------------------
+%  A target is never bound to the binary package repository
+% -----------------------------------------------------------------------------
+
+% `tbcat/tbpkg` has an ebuild in the repository `tbtree` and a binary
+% package; `tbcat/tbonly` has only a binary package.
+
+resolvingtest:binpkg_target_setup :-
+  V = version([1,0], '', 4, 0, [], 0, '1.0'),
+  assertz(cache:ordered_entry(binpkg, 'tbcat/tbpkg-1.0-1', tbcat, tbpkg, V)),
+  assertz(cache:ordered_entry(binpkg, 'tbcat/tbonly-1.0-1', tbcat, tbonly, V)),
+  assertz(cache:ordered_entry(tbtree, 'tbcat/tbpkg-1.0', tbcat, tbpkg, V)).
+
+
+resolvingtest:binpkg_target_cleanup :-
+  retractall(cache:ordered_entry(binpkg, _, tbcat, _, _)),
+  retractall(cache:ordered_entry(tbtree, _, _, _, _)).
+
+
+:- begin_tests(target_binary_package_repository).
+
+test(ebuild_is_the_only_candidate,
+     [setup(resolvingtest:binpkg_target_setup),
+      cleanup(resolvingtest:binpkg_target_cleanup),
+      true(Repositories == [tbtree])]) :-
+  Q = qualified_target(none, _, tbcat, tbpkg, version_none, [[], []]),
+  findall(Repository, target:resolve_candidate(Q, Repository://_), Repositories0),
+  sort(Repositories0, Repositories).
+
+test(binary_package_alone_is_no_candidate,
+     [setup(resolvingtest:binpkg_target_setup),
+      cleanup(resolvingtest:binpkg_target_cleanup),
+      fail]) :-
+  Q = qualified_target(none, _, tbcat, tbonly, version_none, [[], []]),
+  target:resolve_candidate(Q, _).
+
+test(named_binary_package_repository_is_no_candidate,
+     [setup(resolvingtest:binpkg_target_setup),
+      cleanup(resolvingtest:binpkg_target_cleanup),
+      fail]) :-
+  Q = qualified_target(none, binpkg, tbcat, tbpkg, version_none, [[], []]),
+  target:resolve_candidate(Q, _).
+
+test(command_line_target_is_bound_to_the_ebuild,
+     [setup(resolvingtest:binpkg_target_setup),
+      cleanup(resolvingtest:binpkg_target_cleanup),
+      true(Repository == tbtree)]) :-
+  action:build_proposal(run, ['tbcat/tbpkg'], [target(Q, _):run?{[]}]),
+  Q = qualified_target(_, Repository, _, _, _, _).
+
+test(binary_package_alone_is_not_a_target,
+     [setup(resolvingtest:binpkg_target_setup),
+      cleanup(resolvingtest:binpkg_target_cleanup),
+      true(Proposal == [])]) :-
+  Q = qualified_target(none, _, tbcat, tbonly, version_none, [[], []]),
+  \+ interface:target_query_exists(Q),
+  action:build_proposal(run, ['tbcat/tbonly'], Proposal).
+
+:- end_tests(target_binary_package_repository).
+
+
+% -----------------------------------------------------------------------------
 %  Dependency, slotmeta, featureterm, heuristic, and acceptance helpers
 % -----------------------------------------------------------------------------
 

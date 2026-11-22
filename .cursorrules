@@ -63,6 +63,23 @@ remain) and skips `@world`. `-F` additionally sets
 `ebuild:distfile_scope/1` to all SRC_URI. Do not introduce a separate
 `:fetchonly` prove for CLI or graph `.fetchonly` files.
 
+Binary packages are a build-time substitution, not a second kind of
+candidate. A plan is always made from ebuilds: neither a target
+(`target:query_candidate/2`) nor a dependency
+(`acceptance:binpkg_repository/1`) is ever bound to an entry of the
+`binpkg` repository, also when a target names it (`binpkg://cat/pkg`
+is "Package not found"). When a merge step is carried out,
+`binpkg_exec:available_for/4` puts a matching gpkg in the place of the
+build from source, switched by `config:use_binpkg/1` (host default,
+`true`) and the `--usepkg` / `--usepkg-only` / `--getbinpkg` /
+`--getbinpkg-only` / `--usepkg-include` / `--usepkg-exclude` flags
+(`binpkg_exec:consumption_enabled/0`, `entry_allowed/2`). Between
+August and November 2026 a plain `cat/pkg` target was bound to the
+binary package entry on a host with a binpkg repository: a one-step
+plan in which nothing was resolved, for 9,821 of 19,473 packages on
+`vm-linux.local`. Do not let a new candidate query see `binpkg`
+entries.
+
 Callers outside any pass (query-side model construction) fall back to
 `config:default_rules/1` (= `resolving`).
 

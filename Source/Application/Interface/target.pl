@@ -43,13 +43,16 @@ interface:report_unresolvable_targets(Action, Args) :-
 
 %! interface:target_query_exists(+Q) is semidet.
 %
-% True when Q matches at least one knowledge-base entry. Uses a copy
-% of Q so an unbound repository slot is not filled in by the first
-% hit (the tree is registered before overlays).
+% True when Q matches at least one knowledge-base entry a plan can be
+% made for. An entry of the binary package repository alone is not
+% enough (see target:query_candidate/2). Uses a copy of Q so an unbound
+% repository slot is not filled in by the first hit (the tree is
+% registered before overlays).
 
 interface:target_query_exists(Q) :-
   copy_term(Q, Q0),
-  once(kb:query(Q0, _://_)).
+  once(( kb:query(Q0, Repository://_),
+         \+ acceptance:binpkg_repository(Repository) )).
 
 
 %! interface:target_query_installed(+Q) is semidet.

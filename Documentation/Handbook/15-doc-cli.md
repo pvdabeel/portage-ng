@@ -244,6 +244,26 @@ requirements", for a worked example with diagrams.
 | `--jobs N` | Number of parallel jobs |
 | `--timeout N` | Abort proving/planning after N seconds (0 = no limit) |
 
+### Binary package options
+
+| **Flag** | **Effect** |
+| :--- | :--- |
+| `--usepkg`, `-k` | Use a matching binary package instead of building from source |
+| `--usepkg-only`, `-K` | Use binary packages only; a package without one fails |
+| `--getbinpkg`, `-g` | Same as `--usepkg` (there is no remote host to download from) |
+| `--getbinpkg-only`, `-G` | Same as `--usepkg-only` |
+| `--usepkg-include <atom>` | Use binary packages for this package even when they are switched off |
+| `--usepkg-exclude <atom>` | Never use a binary package for this package |
+| `--usepkg-exclude-live` | Never use a binary package for a live ebuild |
+| `--binpkg-respect-use` | Accept only a binary package built with exactly the planned USE flags |
+| `--binpkg-changed-deps` | Skip a binary package whose runtime dependencies differ from the ebuild's |
+| `--binpkg-respect-user-patches n` | Accept a binary package although `/etc/portage/patches` holds a patch for the package |
+
+These options decide what happens when a plan is carried out; the plan
+itself is always made from ebuilds.  The host default is `config:use_binpkg/1` in `Source/config.pl`
+(switched on unless the host file says otherwise).  See
+[Chapter 16](16-doc-building.md), "Binary packages".
+
 
 ### How options are written
 

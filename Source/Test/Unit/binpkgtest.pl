@@ -155,6 +155,57 @@ test(ignore_policy_allows_patched_entry,
 
 
 % -----------------------------------------------------------------------------
+%  Switching binary package use on: config.pl and the command line
+% -----------------------------------------------------------------------------
+
+:- begin_tests(binpkg_switches).
+
+test(config_switches_use_on) :-
+  binpkgtest:with_use_binpkg(true, binpkg_exec:consumption_enabled).
+
+test(config_switches_use_off, [fail]) :-
+  binpkgtest:with_use_binpkg(false, binpkg_exec:consumption_enabled).
+
+test(command_line_switches_use_on,
+     [forall(member(Word, ['--usepkg', '-k', '--usepkg-only', '-K',
+                           '--getbinpkg', '-g', '--getbinpkg-only', '-G']))]) :-
+  binpkgtest:with_use_binpkg(false,
+    binpkgtest:with_command_line([Word],
+      ( binpkg_exec:consumption_enabled,
+        binpkg_exec:entry_allowed(testrepo, 'app-misc/quux-1.0') ))).
+
+test(only_flags_refuse_a_build_from_source,
+     [forall(member(Word, ['--usepkg-only', '--getbinpkg-only']))]) :-
+  binpkgtest:with_command_line([Word], binpkg_exec:binary_only).
+
+test(usepkg_keeps_the_build_from_source, [fail]) :-
+  binpkgtest:with_command_line(['--usepkg'], binpkg_exec:binary_only).
+
+test(switched_off_refuses_every_package, [fail]) :-
+  binpkgtest:with_use_binpkg(false,
+    binpkgtest:with_command_line([],
+      binpkg_exec:entry_allowed(testrepo, 'app-misc/quux-1.0'))).
+
+test(usepkg_include_allows_one_package_while_switched_off) :-
+  binpkgtest:with_use_binpkg(false,
+    binpkgtest:with_command_line(['--usepkg-include', 'app-misc/quux'],
+      binpkg_exec:entry_allowed(testrepo, 'app-misc/quux-1.0'))).
+
+test(usepkg_exclude_refuses_one_package_while_switched_on, [fail]) :-
+  binpkgtest:with_use_binpkg(true,
+    binpkgtest:with_command_line(['--usepkg-exclude', quux],
+      binpkg_exec:entry_allowed(testrepo, 'app-misc/quux-1.0'))).
+
+test(the_next_command_line_starts_switched_off, [fail]) :-
+  binpkgtest:with_use_binpkg(false,
+    ( binpkgtest:with_command_line(['--usepkg', '--usepkg-include', quux], true),
+      binpkgtest:with_command_line([],
+        binpkg_exec:entry_allowed(testrepo, 'app-misc/quux-1.0')) )).
+
+:- end_tests(binpkg_switches).
+
+
+% -----------------------------------------------------------------------------
 %  Binpkg path containment
 % -----------------------------------------------------------------------------
 
@@ -491,6 +542,62 @@ binpkgtest:plain_tar_cleanup(_) :-
      nb_delete(binpkgtest_plain_root)
   ;  true
   ).
+
+
+%! binpkgtest:with_use_binpkg(+Bool, :Goal) is semidet.
+%
+% Runs Goal with `config:use_binpkg/1` set to Bool, as a host
+% configuration file would set it, and puts the old value back.
+
+:- meta_predicate binpkgtest:with_use_binpkg(+, 0).
+
+binpkgtest:with_use_binpkg(Bool, Goal) :-
+  findall(Old, config:use_binpkg(Old), Olds),
+  setup_call_cleanup(
+    ( retractall(config:use_binpkg(_)),
+      assertz(config:use_binpkg(Bool)) ),
+    once(Goal),
+    ( retractall(config:use_binpkg(_)),
+      forall(member(Old, Olds), assertz(config:use_binpkg(Old))) )).
+
+
+%! binpkgtest:with_command_line(+Words, :Goal) is semidet.
+%
+% Runs Goal as a request with the command line Words would run it. The
+% words are parsed and turned into flags the way the daemon does it for
+% a request (daemon:isolate_state/4). The source entry
+% `testrepo://app-misc/quux-1.0` exists meanwhile, and the Portage
+% configuration directory is an empty one, so no user patch applies.
+% Everything the command line wrote is taken out again afterwards.
+
+:- meta_predicate binpkgtest:with_command_line(+, 0).
+
+binpkgtest:with_command_line(Words, Goal) :-
+  findall(Flag, preference:local_flag(Flag), Flags),
+  findall(Options-Args, interface:argv_(Options, Args), Argvs),
+  current_prolog_flag(argv, RawArgv),
+  binpkgtest:mktemp_dir(ConfDir),
+  setup_call_cleanup(
+    ( interface:save_flag_state,
+      retractall(preference:local_flag(_)),
+      interface:load_argv(Words),
+      set_prolog_flag(argv, Words),
+      interface:process_flags,
+      asserta(config:portage_confdir(ConfDir), ConfRef),
+      assertz(cache:ordered_entry(testrepo, 'app-misc/quux-1.0',
+                                  'app-misc', quux, '1.0'), EntryRef) ),
+    once(Goal),
+    ( erase(EntryRef),
+      erase(ConfRef),
+      interface:restore_flag_state,
+      set_prolog_flag(argv, RawArgv),
+      retractall(interface:argv_(_, _)),
+      forall(member(Options-Args, Argvs),
+             assertz(interface:argv_(Options, Args))),
+      retractall(preference:local_flag(_)),
+      forall(member(Flag, Flags), assertz(preference:local_flag(Flag))),
+      retractall(binpkg_exec:user_patches_warned(_, _)),
+      binpkgtest:rm_rf(ConfDir) )).
 
 
 %! binpkgtest:patches_setup(-State) is det.

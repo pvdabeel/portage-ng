@@ -14,6 +14,7 @@ Target-level query resolution and candidate-level action resolution helpers.
 Target resolution (target: prefix) turns a user query into a concrete candidate:
 
   - `resolve_candidate/2`           — query → visible candidate first, then all
+  - `query_candidate/2`             — query → any entry but a binary package
   - `resolve_installed_candidate/2`  — query → installed candidate (pkg)
 
 Candidate resolution (candidate: prefix) resolves proof conditions for a
@@ -79,12 +80,29 @@ target:is_cn_target(qualified_target(none, _, _, _, version_none, _)).
 % when a release that satisfies the request is already visible.
 
 target:resolve_candidate(Q, Repository://Ebuild) :-
-  ( query:search(Q, Repository://Ebuild),
+  ( target:query_candidate(Q, Repository://Ebuild),
     acceptance:entry_has_accepted_keyword(Repository://Ebuild),
     \+ query:search(masked(true), Repository://Ebuild),
     \+ acceptance:license_masked(Repository://Ebuild)
-  ; query:search(Q, Repository://Ebuild)
+  ; target:query_candidate(Q, Repository://Ebuild)
   ).
+
+
+%! target:query_candidate(+Q, -Repository://Ebuild) is nondet.
+%
+% An entry that satisfies the target query Q and that a plan can be made
+% for. Entries of the binary package repository are left out, also when
+% the target names that repository: such an entry has no dependencies or
+% build steps of its own, so a target bound to it gives a plan of one
+% step and nothing is resolved. A binary package is used in place of a
+% build from source when the plan is carried out, and only when
+% `config:use_binpkg/1` or one of the `--usepkg` flags asks for it
+% (binpkg_exec:available_for/4). A package that has a binary package is
+% therefore planned from its ebuild, like every other package.
+
+target:query_candidate(Q, Repository://Ebuild) :-
+  query:search(Q, Repository://Ebuild),
+  \+ acceptance:binpkg_repository(Repository).
 
 
 %! target:resolve_installed_candidate(+Q, -Repository://Ebuild) is nondet.
