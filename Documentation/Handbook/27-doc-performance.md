@@ -208,6 +208,14 @@ to produce a merge plan, not how long builds take.  They were measured
 on `vm-linux.local` with `Source/Application/Wrapper/pm-bench` against
 an identical Portage tree, VDB, and `/etc/portage` for every engine.
 
+The measurement dates from November 2026: a 32-core x86-64 Linux
+machine, the Portage tree of 20 November 2026 (19,473 packages), 666
+installed packages, SWI-Prolog 11.1.0, Portage 3.0.83, pkgcore 0.12.50
+and Paludis 3.0.0.  Every package was run once per tool, one run at a
+time, with a limit of 120 seconds per run.  emerge, pmerge and cave
+were measured in one pass over the tree, the two IPC tools in a pass of
+their own afterwards, on the same machine with nothing else running.
+
 | **Tool** | **Invocation** |
 | :--- | :--- |
 | emerge | `emerge -vp <pkg>` |
@@ -228,43 +236,54 @@ request to the same daemon and print the same plan (see
 
 ### Packages where emerge produced a plan
 
-**16,313** packages where `emerge -vp` exited 0 (an actual plan).
-Median speedup is `emerge_median / tool_median`.  Total is the sum of
-per-package wall times (serial equivalent).
+**16,355** packages where `emerge -vp` exited 0 (an actual plan).
+Median speedup is `emerge_median / tool_median`; total speedup is
+`emerge_total / tool_total`.  Total is the sum of per-package wall
+times (serial equivalent).
 
 | **Tool** | **Median** | **Average** | **Total** | **Median speedup** | **Total speedup** |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| emerge | 1,234 ms | 1,345 ms | 6.09 hours | 1.0× | 1.0× |
-| cave | 520 ms | 1,372 ms | 6.22 hours | 2.4× | 1.0× |
-| pmerge | 245 ms | 282 ms | 1.28 hours | 5.0× | 4.8× |
-| ng-ipc | 82 ms | 119 ms | 32.4 minutes | **15.1×** | **11.3×** |
-| ng-ipc-cpp | 55 ms | 92 ms | 25.0 minutes | **22.4×** | **14.6×** |
+| emerge | 941 ms | 1,031 ms | 4.69 hours | 1.0× | 1.0× |
+| cave | 521 ms | 1,852 ms | 8.41 hours | 1.8× | 0.6× |
+| pmerge | 265 ms | 316 ms | 1.44 hours | 3.6× | 3.3× |
+| ng-ipc | 39 ms | 58 ms | 15.8 minutes | **24.1×** | **17.8×** |
+| ng-ipc-cpp | 11 ms | 31 ms | 8.4 minutes | **85.5×** | **33.3×** |
 
-The C++ IPC client is about **27 ms** faster than the SWI `ipclient` at
-the median (same daemon; the gap is client process boot).  Both IPC
-tools finished every package in this set with exit code 0.  Cave’s
-average/total are inflated by hard timeouts (120 s cap in this run).
+The C++ IPC client is about **27 ms** faster than the SWI `ipclient`
+for every package (same daemon; the gap is client process boot).  Both
+IPC tools finished every package in this set with exit code 0; pmerge
+exited non-zero for 80 of them and cave for 2,577.  Cave's average and
+total are inflated by the time limit: 162 of its runs in this set were
+stopped after 120 seconds.
 
-These tables were measured before the IPC clients and the daemon request
-path were reworked (November 2026) and have not been measured again on
-`vm-linux.local` since.  A later run of the two IPC tools on a different
-machine is reported under "IPC clients on Apple Silicon" below; because
-the machines differ, the two sets of numbers cannot be compared with
-each other.
+The previous measurement on this machine (August 2026, SWI-Prolog 10,
+16,313 packages, before the IPC clients and the daemon request path
+were reworked) gave a median of 82 ms and a total of 32.4 minutes for
+ng-ipc, and 55 ms and 25.0 minutes for ng-ipc-cpp.
 
 
-### All packages in the manifest
+### All packages in the tree
 
-Across all **19,430** packages in the pm-bench manifest (including
-those where emerge exited non-zero):
+Across all **19,473** packages of the tree (including those where
+emerge exited non-zero):
 
 | **Tool** | **Median** | **Average** | **Total** | **Median speedup** |
 | :--- | ---: | ---: | ---: | ---: |
-| emerge | 1,240 ms | 1,437 ms | 7.76 hours | 1.0× |
-| cave | 544 ms | 1,891 ms | 10.21 hours | 2.3× |
-| pmerge | 247 ms | 286 ms | 1.55 hours | 5.0× |
-| ng-ipc | 85 ms | 161 ms | 52.0 minutes | **14.6×** |
-| ng-ipc-cpp | 58 ms | 133 ms | 43.2 minutes | **21.4×** |
+| emerge | 946 ms | 1,108 ms | 5.99 hours | 1.0× |
+| cave | 540 ms | 2,373 ms | 12.83 hours | 1.8× |
+| pmerge | 269 ms | 322 ms | 1.74 hours | 3.5× |
+| ng-ipc | 42 ms | 84 ms | 27.1 minutes | **22.5×** |
+| ng-ipc-cpp | 14 ms | 56 ms | 18.3 minutes | **67.6×** |
+
+Both IPC tools ended every one of the 19,473 requests with exit code 0.
+emerge exited non-zero for 3,118 packages, pmerge for 2,272 and cave
+for 5,121, of which 271 were stopped by the time limit.
+
+The average is well above the median for both IPC tools because a few
+very large packages take seconds: the slowest 5% of the packages
+account for a third of the ng-ipc total and almost half of the
+ng-ipc-cpp total.  The slowest request of either tool took 3.9 seconds
+(`kde-apps/kde-apps-meta`, a plan of about 2,000 actions).
 
 
 ### IPC clients on Apple Silicon
@@ -272,7 +291,9 @@ those where emerge exited non-zero):
 Both IPC tools were run once over the whole tree (19,461 packages, one
 sample per package) on `macbook-pro.local` (arm64 macOS) against one
 warm daemon, at commit `fa2cfbbe`.  Every request ended with exit code
-0.  No other package manager was measured on this machine.
+0.  No other package manager was measured on this machine, and because
+the machines differ these numbers cannot be compared with the tables
+above.
 
 | **Tool** | **Median** | **Average** | **Total** |
 | :--- | ---: | ---: | ---: |

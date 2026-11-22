@@ -332,14 +332,15 @@ connect + prove + print.
 
 | **Tool**    | **Median** | **Total (emerge plan pkgs)** | **Median speedup** |
 | ----------- | ---------: | ---------------------------: | -----------------: |
-| emerge      |  1,234 ms  |                   6.09 hours |              1.0×  |
-| cave        |    520 ms  |                   6.22 hours |              2.4×  |
-| pmerge      |    245 ms  |                   1.28 hours |              5.0×  |
-| ng-ipc      |     82 ms  |                 32.4 minutes |          **15.1×** |
-| ng-ipc-cpp  |     55 ms  |                 25.0 minutes |          **22.4×** |
+| emerge      |    941 ms  |                   4.69 hours |              1.0×  |
+| cave        |    521 ms  |                   8.41 hours |              1.8×  |
+| pmerge      |    265 ms  |                   1.44 hours |              3.6×  |
+| ng-ipc      |     39 ms  |                 15.8 minutes |          **24.1×** |
+| ng-ipc-cpp  |     11 ms  |                  8.4 minutes |          **85.5×** |
 
 
-Subset: **16,313** packages where `emerge -vp` exited 0.  `ng-ipc` is the
+Subset: **16,355** packages where `emerge -vp` exited 0, measured in
+November 2026.  `ng-ipc` is the
 SWI-Prolog client (it loads only `ipclient.pl`); `ng-ipc-cpp` is the native
 client, which needs no SWI-Prolog.
 Full tables and methodology: [Handbook ch. 27](Handbook/27-doc-performance.md).
