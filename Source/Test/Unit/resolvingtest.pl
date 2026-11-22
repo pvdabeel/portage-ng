@@ -549,9 +549,17 @@ test(assumes_issue_with_model_not_the_install) :-
 % -----------------------------------------------------------------------------
 
 % `tbcat/tbpkg` has an ebuild in the repository `tbtree` and a binary
-% package; `tbcat/tbonly` has only a binary package.
+% package; `tbcat/tbonly` has only a binary package. The command line
+% looks a target up through the knowledge base instance `kb`, which
+% exists only once the program has started (interface:main/0); a test
+% run that loads the modules without starting it creates the instance
+% here.
 
 resolvingtest:binpkg_target_setup :-
+  ( catch(kb:declared(type(instance(knowledgebase))), _, fail)
+  -> true
+  ;  kb:newinstance(knowledgebase)
+  ),
   V = version([1,0], '', 4, 0, [], 0, '1.0'),
   assertz(cache:ordered_entry(binpkg, 'tbcat/tbpkg-1.0-1', tbcat, tbpkg, V)),
   assertz(cache:ordered_entry(binpkg, 'tbcat/tbonly-1.0-1', tbcat, tbonly, V)),
