@@ -20,7 +20,8 @@ lines (one per metadata field).
 The first record in the file is the header (it carries `ARCH`,
 `ACCEPT_KEYWORDS`, etc., but no `CPV`). Every subsequent record describes
 one BUILD_ID and contains at minimum `CPV`, `PATH`, `USE`, `IUSE`, `SLOT`
-and integrity fields (`MD5`, `SHA1`, `SIZE`, `MTIME`).
+and integrity fields (`SIZE`, `MTIME`, `MD5`, `SHA1`, and, since
+Portage bug 987755, `BLAKE2B` and `SHA512`).
 
 This module is a *pure parser*: it reads the file and yields an in-memory
 representation. It performs no cache writes, no asserts, and no validation

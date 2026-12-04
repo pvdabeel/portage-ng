@@ -568,9 +568,10 @@ mirror:supported_hash_algorithm(Algorithm) :-
 
 %! mirror:strong_hash_algorithm(+Algorithm) is semidet.
 %
-% Strong algorithms accepted as the security basis for distfiles and gpkg
-% inner members. MD5/SHA1 remain supported only for outer Packages-index
-% compatibility.
+% Strong algorithms accepted as the security basis for distfiles, gpkg
+% inner members, and the Packages index (BLAKE2B and SHA512, Gentoo bug
+% 987755). MD5 and SHA1 remain supported for Packages indexes written
+% before that change.
 
 mirror:strong_hash_algorithm(blake2b512).
 mirror:strong_hash_algorithm(sha512).

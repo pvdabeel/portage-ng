@@ -291,8 +291,9 @@ destination directory (Gentoo bug 982208).  Metadata members must be
 regular files or directories.  The `Packages` index path must also stay
 inside the binpkg root.  Before qmerge, portage-ng copies the gpkg into
 a private staging directory and checks the index `SIZE`, `MD5`, and
-`SHA1` fields, then checks every inner member against a strong
-`BLAKE2B` or `SHA512` Manifest record.
+`SHA1` fields, plus `BLAKE2B` and `SHA512` when the index carries them
+(Portage bug 987755).  Every inner member is then checked against a
+strong `BLAKE2B` or `SHA512` Manifest record.
 
 Unsigned gpkg-1 remains acceptable under
 `config:binpkg_signature_policy(auto)` (the default) once those digests

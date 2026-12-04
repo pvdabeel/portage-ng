@@ -72,8 +72,9 @@ acceptable in lieu of a source build.
     (~6700 lines of Python) is delegated to `ebuild qmerge`, which calls
     `portage/dbapi/vartree.py:merge()` internally.
   - Re-fetch the gpkg. The local archive is verified against the
-    `Packages` SIZE/MD5/SHA1 fields and its internal strong Manifest before
-    extraction; qmerge itself does not verify the archive.
+    `Packages` SIZE/MD5/SHA1 fields, plus BLAKE2B and SHA512 when the
+    index carries them (Gentoo bug 987755), and its internal strong
+    Manifest before extraction; qmerge itself does not verify the archive.
   - Mutate the binpkg repository. Production of binpkgs is owned by
     `ebuild_exec` (when `--buildpkg` is active) or external producers
     such as concurrent build-harness matrix sessions.
@@ -686,17 +687,45 @@ binpkg_exec:built_binpkg_metadata(SrcRepo, SrcEntry, Ctx, BuildId, RelPath, Meta
           SlotPairs, IntegrityPairs], Meta).
 
 
+%! binpkg_exec:pkgindex_hash(?Key, ?Algorithm, ?OpenSSLFlag, ?HexLength, ?Mode) is nondet.
+%
+% Checksums Portage writes into `$PKGDIR/Packages`
+% (`bintree._pkgindex_hashes`, Gentoo bug 987755), in the order Portage
+% emits: MD5, SHA1, BLAKE2B, SHA512 (`MANIFEST2_HASH_DEFAULTS`). MD5 and
+% SHA1 stay so an index from before this change still verifies. Mode is
+% `required` or `optional`.
+% An optional field that is absent is skipped; one that is present must
+% be a hex digest of HexLength. Key is the lowercased Packages field.
+% Algorithm is the atom `mirror:verify_hashes/4` checks.
+
+binpkg_exec:pkgindex_hash(md5,     md5,        '-md5',        32,  required).
+binpkg_exec:pkgindex_hash(sha1,    sha1,       '-sha1',       40,  required).
+binpkg_exec:pkgindex_hash(blake2b, blake2b512, '-blake2b512', 128, optional).
+binpkg_exec:pkgindex_hash(sha512,  sha512,     '-sha512',     128, optional).
+
+
 %! binpkg_exec:built_integrity_metadata(+RelPath, -Metadata) is semidet.
 %
-% SIZE/MD5/SHA1 fields for a gpkg just produced by this process.
+% SIZE and every `pkgindex_hash/5` checksum for a gpkg just produced by
+% this process. MD5 and SHA1 are kept, and BLAKE2B and SHA512 are added.
 
 binpkg_exec:built_integrity_metadata(RelPath, Metadata) :-
   binpkg:get_location(Root),
   sanitize:contained_regular_file(Root, RelPath, Path),
   size_file(Path, Size),
-  mirror:openssl_file_hash(Path, '-md5', Md5),
-  mirror:openssl_file_hash(Path, '-sha1', Sha1),
-  Metadata = [size-Size, md5-Md5, sha1-Sha1].
+  findall(index_file(Key, Flag),
+          binpkg_exec:pkgindex_hash(Key, _Algorithm, Flag, _HexLength, _Mode),
+          Specs),
+  maplist(binpkg_exec:hash_pkgindex_file(Path), Specs, HashPairs),
+  Metadata = [size-Size|HashPairs].
+
+
+%! binpkg_exec:hash_pkgindex_file(+Path, +Spec, -Pair) is semidet.
+%
+% Spec is `index_file(Key, OpenSSLFlag)`. Pair is `Key-Digest`.
+
+binpkg_exec:hash_pkgindex_file(Path, index_file(Key, Flag), Key-Digest) :-
+  once(mirror:openssl_file_hash(Path, Flag, Digest)).
 
 
 %! binpkg_exec:src_slot_combined(+SrcRepo, +SrcEntry, -Combined) is semidet.
@@ -1659,20 +1688,39 @@ binpkg_exec:gpkg_path(BinpkgEntryId, GpkgPath) :-
 
 %! binpkg_exec:gpkg_integrity_metadata(+EntryId, -Size, -Pairs) is semidet.
 %
-% Required outer archive integrity from the Packages record. Current Portage
-% indexes provide SIZE, MD5 and SHA1; all three are mandatory and both hashes
-% are verified before extraction.
+% Outer archive integrity from the Packages record, verified before
+% extraction. SIZE, MD5 and SHA1 are mandatory. BLAKE2B and SHA512 are
+% verified when the record carries them (Gentoo bug 987755). A present
+% field that is not a hex digest of the expected length rejects the
+% record.
 
 binpkg_exec:gpkg_integrity_metadata(EntryId, Size, Pairs) :-
   cache:entry_metadata(binpkg, EntryId, size, Size0),
   binpkg_exec:nonnegative_integer(Size0, Size),
-  cache:entry_metadata(binpkg, EntryId, md5, Md5),
-  binpkg_exec:valid_hex_digest(Md5, 32),
-  cache:entry_metadata(binpkg, EntryId, sha1, Sha1),
-  binpkg_exec:valid_hex_digest(Sha1, 40),
-  downcase_atom(Md5, Md5Lower),
-  downcase_atom(Sha1, Sha1Lower),
-  Pairs = [alg_hash(md5, Md5Lower), alg_hash(sha1, Sha1Lower)].
+  findall(index_spec(Key, Algorithm, HexLength, Mode),
+          binpkg_exec:pkgindex_hash(Key, Algorithm, _Flag, HexLength, Mode),
+          Specs),
+  binpkg_exec:collect_index_hashes(Specs, EntryId, Pairs).
+
+
+%! binpkg_exec:collect_index_hashes(+Specs, +EntryId, -Pairs) is semidet.
+%
+% Walk Specs in Packages-index order. A `required` field must be present.
+% An `optional` field contributes a pair only when present. A present
+% field that is not hex of the stated length fails the collection.
+
+binpkg_exec:collect_index_hashes([], _EntryId, []).
+
+binpkg_exec:collect_index_hashes([index_spec(Key, Algorithm, HexLength, Mode)|Rest],
+                                  EntryId, Pairs) :-
+  ( cache:entry_metadata(binpkg, EntryId, Key, Digest)
+  -> binpkg_exec:valid_hex_digest(Digest, HexLength),
+     downcase_atom(Digest, Lower),
+     Pairs = [alg_hash(Algorithm, Lower)|Tail]
+  ;  Mode == optional,
+     Pairs = Tail
+  ),
+  binpkg_exec:collect_index_hashes(Rest, EntryId, Tail).
 
 
 %! binpkg_exec:nonnegative_integer(+Raw, -Integer) is semidet.

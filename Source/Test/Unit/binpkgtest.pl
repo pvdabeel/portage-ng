@@ -748,15 +748,131 @@ binpkgtest:run_gpg(Args) :-
   process_wait(Pid, exit(0)).
 
 
-% -----------------------------------------------------------------------------
-%  Full coverage for binpkg_index.pl, binpkg_extract.pl, and binpkg_exec.pl
-% -----------------------------------------------------------------------------
-
 :- dynamic binpkg:get_location/1.
 :- dynamic binpkg:get_cache/1.
 :- dynamic binpkg:sync/1.
 :- dynamic pkg:get_location/1.
 :- dynamic bsrc_repo:get_ebuild_file/2.
+
+
+% -----------------------------------------------------------------------------
+%  Packages index checksums (Gentoo bug 987755)
+% -----------------------------------------------------------------------------
+
+%! binpkgtest:index_hash_matches(+File, +Meta, +Key, +Flag, +Length) is semidet.
+%
+% Meta carries Key-Hash, Hash is Length hex characters, and openssl
+% recomputes the same digest for File.
+
+binpkgtest:index_hash_matches(File, Meta, Key, Flag, Length) :-
+  memberchk(Key-Hash, Meta),
+  atom_length(Hash, Length),
+  once(mirror:openssl_file_hash(File, Flag, Hash)).
+
+
+%! binpkgtest:with_pkgindex_meta(+Meta, :Goal) is semidet.
+%
+% Assert Meta as binpkg entry metadata for a fixed entry id, call Goal,
+% and retract it.
+
+binpkgtest:with_pkgindex_meta(Meta, Goal) :-
+  Id = 'app-misc/hash-1.0-1',
+  setup_call_cleanup(
+    forall(member(Key-Value, Meta),
+           assertz(cache:entry_metadata(binpkg, Id, Key, Value))),
+    call(Goal),
+    retractall(cache:entry_metadata(binpkg, Id, _, _))).
+
+
+:- begin_tests(binpkg_pkgindex_hashes).
+
+test(built_metadata_adds_blake2b_and_sha512) :-
+  binpkgtest:mktemp_dir(Root),
+  setup_call_cleanup(
+    asserta(binpkg:get_location(Root)),
+    ( os:compose_path(Root, 'sample.gpkg.tar', File),
+      setup_call_cleanup(
+        open(File, write, Out, [type(binary)]),
+        format(Out, '~s', ["gpkg-bytes"]),
+        close(Out)),
+      binpkg_exec:built_integrity_metadata('sample.gpkg.tar', Meta),
+      Meta = [size-Size, md5-_, sha1-_, blake2b-_, sha512-_],
+      size_file(File, Size),
+      binpkgtest:index_hash_matches(File, Meta, md5, '-md5', 32),
+      binpkgtest:index_hash_matches(File, Meta, sha1, '-sha1', 40),
+      binpkgtest:index_hash_matches(File, Meta, blake2b, '-blake2b512', 128),
+      binpkgtest:index_hash_matches(File, Meta, sha512, '-sha512', 128)
+    ),
+    ( retractall(binpkg:get_location(Root)),
+      binpkgtest:rm_rf(Root)
+    )).
+
+test(verify_reads_blake2b_and_sha512) :-
+  binpkgtest:mktemp_dir(Root),
+  setup_call_cleanup(
+    asserta(binpkg:get_location(Root)),
+    ( os:compose_path(Root, 'sample.gpkg.tar', File),
+      setup_call_cleanup(
+        open(File, write, Out, [type(binary)]),
+        format(Out, '~s', ["gpkg-bytes"]),
+        close(Out)),
+      binpkg_exec:built_integrity_metadata('sample.gpkg.tar', Meta),
+      memberchk(md5-Md5, Meta),
+      atom_string(Md5, Md5String),
+      string_upper(Md5String, Md5Upper),
+      atom_string(Md5Atom, Md5Upper),
+      once(select(md5-Md5, Meta, md5-Md5Atom, MetaUpper)),
+      memberchk(size-Size, MetaUpper),
+      memberchk(sha1-Sha1, MetaUpper),
+      memberchk(blake2b-Blake, MetaUpper),
+      memberchk(sha512-Sha512, MetaUpper),
+      binpkgtest:with_pkgindex_meta(MetaUpper,
+        binpkg_exec:gpkg_integrity_metadata('app-misc/hash-1.0-1', Size, Pairs)),
+      Pairs == [alg_hash(md5, Md5), alg_hash(sha1, Sha1),
+                alg_hash(blake2b512, Blake), alg_hash(sha512, Sha512)]
+    ),
+    ( retractall(binpkg:get_location(Root)),
+      binpkgtest:rm_rf(Root)
+    )).
+
+test(verify_accepts_index_without_strong_hashes) :-
+  Meta = [size-4, md5-'0123456789abcdef0123456789abcdef',
+          sha1-'0123456789abcdef0123456789abcdef01234567'],
+  binpkgtest:with_pkgindex_meta(Meta,
+    binpkg_exec:gpkg_integrity_metadata('app-misc/hash-1.0-1', 4, Pairs)),
+  Pairs == [alg_hash(md5, '0123456789abcdef0123456789abcdef'),
+            alg_hash(sha1, '0123456789abcdef0123456789abcdef01234567')].
+
+test(verify_rejects_short_blake2b, [fail]) :-
+  Meta = [size-4, md5-'0123456789abcdef0123456789abcdef',
+          sha1-'0123456789abcdef0123456789abcdef01234567',
+          blake2b-abcd],
+  binpkgtest:with_pkgindex_meta(Meta,
+    binpkg_exec:gpkg_integrity_metadata('app-misc/hash-1.0-1', _, _)).
+
+test(verify_rejects_nonhex_sha512, [fail]) :-
+  length(Tail, 127),
+  maplist(=('0'), Tail),
+  atom_chars(Bad512, ['z'|Tail]),
+  Meta = [size-4, md5-'0123456789abcdef0123456789abcdef',
+          sha1-'0123456789abcdef0123456789abcdef01234567',
+          sha512-Bad512],
+  binpkgtest:with_pkgindex_meta(Meta,
+    binpkg_exec:gpkg_integrity_metadata('app-misc/hash-1.0-1', _, _)).
+
+test(verify_rejects_missing_md5, [fail]) :-
+  Meta = [size-4, sha1-'0123456789abcdef0123456789abcdef01234567',
+          blake2b-'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+          sha512-'0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'],
+  binpkgtest:with_pkgindex_meta(Meta,
+    binpkg_exec:gpkg_integrity_metadata('app-misc/hash-1.0-1', _, _)).
+
+:- end_tests(binpkg_pkgindex_hashes).
+
+
+% -----------------------------------------------------------------------------
+%  Full coverage for binpkg_index.pl, binpkg_extract.pl, and binpkg_exec.pl
+% -----------------------------------------------------------------------------
 
 :- begin_tests(binpkg_full_coverage).
 
@@ -948,8 +1064,16 @@ test(binpkg_exec_full_coverage, [nondet]) :-
         binpkg_exec:apply_refresh_policy(other),
         binpkg_exec:ensure_index_fresh,
         binpkg_exec:refresh_if_stale(nonexistent_repo),
-        % Self-inject
+        % Self-inject records MD5, SHA1, BLAKE2B and SHA512.
         binpkg_exec:inject_built_binpkg(bsrc_repo, 'app-misc/jq-1.8.1', []),
+        cache:entry_metadata(binpkg, 'app-misc/jq-1.8.1-9', md5, InjectedMd5),
+        atom_length(InjectedMd5, 32),
+        cache:entry_metadata(binpkg, 'app-misc/jq-1.8.1-9', sha1, InjectedSha1),
+        atom_length(InjectedSha1, 40),
+        cache:entry_metadata(binpkg, 'app-misc/jq-1.8.1-9', blake2b, InjectedBlake),
+        atom_length(InjectedBlake, 128),
+        cache:entry_metadata(binpkg, 'app-misc/jq-1.8.1-9', sha512, InjectedSha512),
+        atom_length(InjectedSha512, 128),
         % Rejection diagnostics
         asserta(config:binpkg_debug(true)),
         binpkg_exec:maybe_diagnose_rejection(bsrc_repo, 'app-misc/none-1.0', [], 'app-misc', none, V1),

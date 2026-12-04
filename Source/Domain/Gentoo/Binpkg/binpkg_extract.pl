@@ -178,7 +178,8 @@ binpkg_extract:remove_scratch_dir(ScratchDir) :-
 %! binpkg_extract:stage_verified_gpkg(+Source, +BuildDir, +Size, +Pairs, -Staged) is semidet.
 %
 % Copy Source into the private build directory and verify that immutable copy
-% against the Packages SIZE/MD5/SHA1 metadata before any tar command runs.
+% against the Packages SIZE/MD5/SHA1 metadata, and BLAKE2B/SHA512 when the
+% index carries them, before any tar command runs.
 
 binpkg_extract:stage_verified_gpkg(Source, BuildDir, Size, Pairs, Staged) :-
   os:compose_path(BuildDir, '.portage-ng-verified.gpkg.tar', Staged),
