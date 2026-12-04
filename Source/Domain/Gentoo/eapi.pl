@@ -14,6 +14,10 @@ A  DCG Grammar for Parsing Gentoo EAPI Metadata
 This file implements a Definite Clause Grammar (DCG) for parsing metadata in
 Gentoo's md5-cache and Manifest files. It aims to track the current Gentoo
 Package Manager Specification (PMS) and EAPI behavior (currently PMS 9 / EAPI 9).
+Experimental EAPI `10-pre` is accepted so an ebuild can declare MASKED_USE
+(bug 790422). The number before the first `-` is the EAPI for `>=` gates,
+so `10-pre` follows EAPI 9. Bare `10` is not a supported EAPI, and
+MASKED_USE is enabled only for the exact token `10-pre`.
 
 It is part of portage-ng, a next-generation replacement for Gentoo's Portage
 package manager, written in SWI-prolog.
@@ -229,6 +233,14 @@ eapi:value('IUSE', R://E, iuse(I)) -->
 eapi:value('IUSE_RUNTIME', R://E, iuse_runtime(I)) -->
   !,
   eapi:iuse(R://E, I).
+
+% Experimental EAPI 10-pre (bug 790422). Flag names inside USE-conditional
+% groups; REQUIRED_USE operators are not part of the syntax. The grammar
+% accepts the key whenever it is present. eapi:has_masked_use/1 is true
+% only for the token 10-pre, which is also when ebuild-depend.sh emits it.
+eapi:value('MASKED_USE', R://E, masked_use(Terms)) -->
+  !,
+  eapi:masked_use(R://E, Terms).
 
 % PMS 9, Section 7.3 (KEYWORDS)
 eapi:value('KEYWORDS', _, keywords(K)) -->
@@ -680,7 +692,7 @@ eapi:querypartcont(version,V) -->
 
 eapi:querypartcont(eapi,V) -->
   !,
-  eapi:version0(V).
+  eapi:eapi_token(V).
 
 eapi:querypartcont(keywords,V) -->
   !,
@@ -1286,6 +1298,183 @@ eapi:required_use_flag(required(U)) -->
   eapi:use_flag(U).
 
 
+%! DCG masked_use
+%
+% Experimental EAPI 10-pre (bug 790422): flag names, optional `( )`
+% groups, and nested `flag? ( ... )` / `!flag? ( ... )` conditionals.
+% `||`, `^^`, `??`, a blocking `!flag`, and a leading `-` are not
+% MASKED_USE syntax. A conditional requires whitespace before `(`.
+
+eapi:masked_use(Hash, Terms) -->
+  eapi:masked_use_items(Hash, Terms).
+
+eapi:masked_use_items(Hash, [Item|Items]) -->
+  eapi:whites,
+  eapi:masked_use_item(Hash, Item), !,
+  eapi:masked_use_items(Hash, Items).
+
+eapi:masked_use_items(_, []) -->
+  eapi:whites.
+
+eapi:masked_use_item(Hash, use_conditional_group(Pol, Flag, Hash, Body)) -->
+  eapi:masked_use_cond(Pol, Flag),
+  eapi:white1,
+  [40],
+  eapi:masked_use_items(Hash, Body),
+  eapi:whites,
+  [41].
+
+eapi:masked_use_item(Hash, all_of_group(Body)) -->
+  [40],
+  eapi:masked_use_items(Hash, Body),
+  eapi:whites,
+  [41].
+
+eapi:masked_use_item(_, masked_flag(Flag)) -->
+  eapi:masked_use_flag_name(Flag).
+
+eapi:masked_use_cond(negative, Flag) -->
+  [33],
+  eapi:masked_use_flag_name(Flag),
+  [63].
+
+eapi:masked_use_cond(positive, Flag) -->
+  eapi:masked_use_flag_name(Flag),
+  [63].
+
+eapi:masked_use_flag_name(Flag) -->
+  [C],
+  { code_type(C, alnum) },
+  eapi:masked_use_flag_rest(Cs),
+  { atom_codes(Flag, [C|Cs]) }.
+
+eapi:masked_use_flag_rest([C|Cs]) -->
+  [C],
+  { eapi:jumprule(u, C) },
+  !,
+  eapi:masked_use_flag_rest(Cs).
+
+eapi:masked_use_flag_rest([]) -->
+  [].
+
+eapi:white1 -->
+  [C],
+  { code_type(C, white) },
+  eapi:whites.
+
+
+%! eapi:masked_use_reasons(+Terms, +Enabled, -Reasons) is det.
+%
+% Why each flag in a parsed MASKED_USE declaration is masked when
+% Enabled holds the enabled flags. Reasons is a list of Flag-Reason
+% pairs in declaration order. Reason lists the conditionals outermost
+% first: the flag atom for `flag?`, `minus(Flag)` for `!flag?`, and
+% `[]` for a flag that is not inside a conditional. Conditionals are
+% read from Enabled before any flag is masked, and the first group
+% that masks a flag supplies its reason.
+
+eapi:masked_use_reasons(Terms, Enabled, Reasons) :-
+  eapi:masked_use_walk(Terms, Enabled, [], [], _, [], Rev),
+  reverse(Rev, Reasons).
+
+
+%! eapi:masked_use_flags(+Terms, +Enabled, -Flags) is det.
+%
+% The set of flags Terms masks for Enabled, as a sorted list.
+
+eapi:masked_use_flags(Terms, Enabled, Flags) :-
+  eapi:masked_use_reasons(Terms, Enabled, Reasons),
+  findall(Flag, member(Flag-_, Reasons), Flags0),
+  sort(Flags0, Flags).
+
+
+%! eapi:masked_use_declared(+Terms, -Flags) is det.
+%
+% Every flag Terms can mask, whether or not its conditionals hold.
+% Conditional flags are not included.
+
+eapi:masked_use_declared(Terms, Flags) :-
+  eapi:masked_use_declared_(Terms, Dup),
+  sort(Dup, Flags).
+
+
+%! eapi:masked_use_iuse(+Terms, +IUse) is semidet.
+%
+% True when every flag Terms names, as a conditional or as a masked
+% flag, is a member of IUse.
+
+eapi:masked_use_iuse(Terms, IUse) :-
+  eapi:masked_use_names(Terms, Names),
+  eapi:masked_use_members(Names, IUse).
+
+
+eapi:masked_use_walk([], _, _, Seen, Seen, Acc, Acc).
+eapi:masked_use_walk([Item|Items], Enabled, Stack, Seen0, Seen, Acc0, Acc) :-
+  eapi:masked_use_one(Item, Enabled, Stack, Seen0, Seen1, Acc0, Acc1),
+  eapi:masked_use_walk(Items, Enabled, Stack, Seen1, Seen, Acc1, Acc).
+
+eapi:masked_use_one(all_of_group(Body), Enabled, Stack, Seen0, Seen, Acc0, Acc) :-
+  !,
+  eapi:masked_use_walk(Body, Enabled, Stack, Seen0, Seen, Acc0, Acc).
+eapi:masked_use_one(use_conditional_group(Pol, Flag, _, Body), Enabled, Stack, Seen0, Seen, Acc0, Acc) :-
+  !,
+  eapi:masked_use_mark(Pol, Flag, Enabled, Mark),
+  eapi:masked_use_walk(Body, Enabled, [Mark|Stack], Seen0, Seen, Acc0, Acc).
+eapi:masked_use_one(masked_flag(Flag), _, Stack, Seen, Seen, Acc, Acc) :-
+  ( memberchk(unsatisfied, Stack)
+  ; memberchk(Flag, Seen)
+  ),
+  !.
+eapi:masked_use_one(masked_flag(Flag), _, Stack, Seen, [Flag|Seen], Acc, [Flag-Reason|Acc]) :-
+  reverse(Stack, Reason).
+
+eapi:masked_use_mark(negative, Flag, Enabled, unsatisfied) :-
+  memberchk(Flag, Enabled),
+  !.
+eapi:masked_use_mark(negative, Flag, _, minus(Flag)).
+eapi:masked_use_mark(positive, Flag, Enabled, Flag) :-
+  memberchk(Flag, Enabled),
+  !.
+eapi:masked_use_mark(positive, _, _, unsatisfied).
+
+eapi:masked_use_declared_([], []).
+eapi:masked_use_declared_([masked_flag(Flag)|Terms], [Flag|Flags]) :-
+  !,
+  eapi:masked_use_declared_(Terms, Flags).
+eapi:masked_use_declared_([use_conditional_group(_, _, _, Body)|Terms], Flags) :-
+  !,
+  eapi:masked_use_declared_(Body, BodyFlags),
+  eapi:masked_use_declared_(Terms, Rest),
+  append(BodyFlags, Rest, Flags).
+eapi:masked_use_declared_([all_of_group(Body)|Terms], Flags) :-
+  eapi:masked_use_declared_(Body, BodyFlags),
+  eapi:masked_use_declared_(Terms, Rest),
+  append(BodyFlags, Rest, Flags).
+
+eapi:masked_use_names(Terms, Names) :-
+  eapi:masked_use_names_(Terms, Dup),
+  sort(Dup, Names).
+
+eapi:masked_use_names_([], []).
+eapi:masked_use_names_([masked_flag(Flag)|Terms], [Flag|Names]) :-
+  !,
+  eapi:masked_use_names_(Terms, Names).
+eapi:masked_use_names_([use_conditional_group(_, Flag, _, Body)|Terms], [Flag|Names]) :-
+  !,
+  eapi:masked_use_names_(Body, BodyNames),
+  eapi:masked_use_names_(Terms, Rest),
+  append(BodyNames, Rest, Names).
+eapi:masked_use_names_([all_of_group(Body)|Terms], Names) :-
+  eapi:masked_use_names_(Body, BodyNames),
+  eapi:masked_use_names_(Terms, Rest),
+  append(BodyNames, Rest, Names).
+
+eapi:masked_use_members([], _).
+eapi:masked_use_members([Name|Names], IUse) :-
+  memberchk(Name, IUse),
+  eapi:masked_use_members(Names, IUse).
+
+
 %! DCG iuse
 %
 % PMS 9, Section 7.3: iuse is a list of use flags, each possibly
@@ -1501,12 +1690,157 @@ eapi:subslot(S) -->
 
 %! DCG eapi
 %
-% PMS 9, Section 7.3.1: the EAPI as a version, used to
-% indicate syntax version level.
+% PMS 9, Section 7.3.1: the EAPI token. A plain number is the same
+% version/7 a package version would be. An experimental token is that
+% number plus a `-suffix` (`10-pre`, `9-pre1`): the suffix is not a PMS
+% version suffix, and the number before `-` is what `>=` gates see.
 
 eapi:eapi([V]) -->
-  eapi:version2([N, W, A, S]),
-  { eapi:version2atom(N, W, A, S, V) }.
+  eapi:eapi_token(V).
+
+
+%! DCG eapi_token
+%
+% A known EAPI number, optionally followed by `-` and a suffix.
+% Numbers run through 10, matching Portage `Eapi.ALL_EAPIS`. `11` does
+% not parse. The display atom of a suffixed token is the whole string.
+
+eapi:eapi_token(V) -->
+  eapi:eapi_digits(Digits),
+  { Digits \== [] },
+  eapi:eapi_suffix(Suffix),
+  { phrase(eapi:version(Plain), Digits),
+    eapi:eapi_with_suffix(Plain, Digits, Suffix, V),
+    eapi:eapi_number(V, _)
+  }.
+
+eapi:eapi_digits([C|Cs]) -->
+  [C],
+  { between(0'0, 0'9, C) },
+  !,
+  eapi:eapi_digits(Cs).
+
+eapi:eapi_digits([]) -->
+  [].
+
+eapi:eapi_suffix(Suffix) -->
+  [45], !,
+  eapi:eapi_suffix_chars(Cs),
+  { Cs \== [], atom_codes(Suffix, Cs) }.
+
+eapi:eapi_suffix('') -->
+  [].
+
+eapi:eapi_suffix_chars([C|Cs]) -->
+  [C],
+  { ( code_type(C, alnum) ; C =:= 0'_ ) },
+  !,
+  eapi:eapi_suffix_chars(Cs).
+
+eapi:eapi_suffix_chars([]) -->
+  [].
+
+
+%! eapi:eapi_with_suffix(+Plain, +Digits, +Suffix, -Version) is det.
+%
+% Plain is the version/7 of the numeric part. An empty suffix keeps it.
+% A suffix replaces only the display atom, so `10-pre` compares as 10.
+
+eapi:eapi_with_suffix(Plain, _, '', Plain) :- !.
+eapi:eapi_with_suffix(version(N, A, R, S, T, Rev, _), Digits, Suffix,
+                      version(N, A, R, S, T, Rev, Full)) :-
+  atom_codes(Num, Digits),
+  atomic_list_concat([Num, '-', Suffix], Full).
+
+
+%! eapi:testing_eapi(?Token) is nondet.
+%
+% Experimental ebuild EAPIs accepted in addition to 0..9. `10-pre`
+% collects the features proposed for EAPI 10. `9-pre1` is the earlier
+% testing token.
+
+eapi:testing_eapi('9-pre1').
+eapi:testing_eapi('10-pre').
+
+
+%! eapi:known_eapi_number(+N) is semidet.
+%
+% True for the numeric keys Portage compares with `Eapi`. `10` is
+% known, so `10-pre` satisfies every gate of the form `eapi >= 9`.
+
+eapi:known_eapi_number(N) :-
+  integer(N),
+  between(0, 10, N).
+
+
+%! eapi:eapi_token_atom(+Eapi, -Token) is det.
+%
+% The EAPI string of an atom, an integer, or a parsed version/7.
+
+eapi:eapi_token_atom(version(_, _, _, _, _, _, Full), Token) :-
+  !,
+  atom(Full),
+  Token = Full.
+eapi:eapi_token_atom(N, Token) :-
+  integer(N),
+  !,
+  atom_number(Token, N).
+eapi:eapi_token_atom(Atom, Atom) :-
+  atom(Atom).
+
+
+%! eapi:eapi_number(+Eapi, -N) is semidet.
+%
+% The known number before the first `-`. `10-pre` is 10. `11` fails.
+
+eapi:eapi_number(Eapi, N) :-
+  eapi:eapi_token_atom(Eapi, Token),
+  atom_codes(Token, Codes),
+  eapi:eapi_digit_prefix(Codes, Digits),
+  Digits \== [],
+  number_codes(N, Digits),
+  eapi:known_eapi_number(N).
+
+
+%! eapi:eapi_at_least(+Eapi, +Min) is semidet.
+%
+% True when the number of Eapi is at least Min. `10-pre` is at least 9
+% and at least 10. Support is a separate question (`supported_eapi/1`).
+
+eapi:eapi_at_least(Eapi, Min) :-
+  integer(Min),
+  eapi:eapi_number(Eapi, N),
+  N >= Min.
+
+
+%! eapi:supported_eapi(+Eapi) is semidet.
+%
+% 0..9, plus a testing token. Bare `10` is known and not supported.
+
+eapi:supported_eapi(Eapi) :-
+  eapi:eapi_token_atom(Eapi, Token),
+  ( eapi:testing_eapi(Token)
+  ; atom_number(Token, N),
+    between(0, 9, N)
+  ),
+  !.
+
+
+%! eapi:has_masked_use(+Eapi) is semidet.
+%
+% True only for the exact token `10-pre`. Same gate as
+% `___eapi_has_MASKED_USE` in ebuild-depend.sh.
+
+eapi:has_masked_use(Eapi) :-
+  eapi:eapi_token_atom(Eapi, '10-pre'),
+  !.
+
+
+eapi:eapi_digit_prefix([C|Cs], [C|Ds]) :-
+  between(0'0, 0'9, C),
+  !,
+  eapi:eapi_digit_prefix(Cs, Ds).
+eapi:eapi_digit_prefix(_, []).
 
 
 %! DCG uri
@@ -2981,7 +3315,8 @@ eapi:split_ws_atoms(Line, Atoms) :-
 % in the parser/EAPI layer, not in `repository.pl`. IUSE_RUNTIME and
 % REQUIRED_USE are read when present: Portage only writes them for
 % packages with runtime-switchable USE flags (GLEP 62), so their absence
-% in older VDB entries is normal and yields no lines.
+% in older VDB entries is normal and yields no lines. MASKED_USE is the
+% experimental EAPI 10-pre declaration (bug 790422); older entries omit it.
 
 eapi:vdb_dir_kv_lines(Dir, Lines) :-
   findall(Line,
@@ -2990,6 +3325,7 @@ eapi:vdb_dir_kv_lines(Dir, Lines) :-
           ; eapi:vdb_kv_file(Dir, 'IUSE', 'IUSE', Line)
           ; eapi:vdb_kv_file(Dir, 'IUSE_RUNTIME', 'IUSE_RUNTIME', Line)
           ; eapi:vdb_kv_file(Dir, 'REQUIRED_USE', 'REQUIRED_USE', Line)
+          ; eapi:vdb_kv_file(Dir, 'MASKED_USE', 'MASKED_USE', Line)
           ; eapi:vdb_kv_file(Dir, 'USE',  'USE',  Line)
           ; eapi:vdb_kv_file(Dir, 'PROPERTIES', 'PROPERTIES', Line)
           ; eapi:vdb_kv_file(Dir, 'BUILD_TIME', 'BUILD_TIME', Line)

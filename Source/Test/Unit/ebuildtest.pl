@@ -219,3 +219,78 @@ test(ebuild_batch_coprocess_and_sugar_helpers) :-
     )).
 
 :- end_tests(ebuild_protocol).
+
+
+% -----------------------------------------------------------------------------
+%  MASKED_USE declaration (experimental EAPI 10-pre)
+% -----------------------------------------------------------------------------
+
+%! ebuildtest:masked_use_metadata(+Eapi, -Line) is det.
+%
+% Runs ebuild-depend.sh --single on an ebuild that sets MASKED_USE and
+% inherits an eclass that sets it too. Line is the MASKED_USE output.
+
+ebuildtest:masked_use_metadata(Eapi, Line) :-
+  ebuildtest:with_repo(ebuildtest:masked_use_metadata_(Eapi, Line)).
+
+ebuildtest:masked_use_metadata_(Eapi, Line, Repo) :-
+  os:compose_path(Repo, eclass, EclassDir),
+  make_directory_path(EclassDir),
+  os:compose_path(EclassDir, 'masked.eclass', Eclass),
+  setup_call_cleanup(
+    open(Eclass, write, EC),
+    format(EC, 'MASKED_USE="from_eclass"~n', []),
+    close(EC)),
+  os:compose_path(Repo, 'cat/pkg', PkgDir),
+  make_directory_path(PkgDir),
+  os:compose_path(PkgDir, 'pkg-1.ebuild', Ebuild),
+  setup_call_cleanup(
+    open(Ebuild, write, Out),
+    format(Out,
+      'EAPI=~w~nDESCRIPTION="masked"~nSLOT="0"~nKEYWORDS="*"~nLICENSE="GPL-2"~ninherit masked~nIUSE="perforce python_single_target_python3_13 from_eclass"~nMASKED_USE="!perforce? ( python_single_target_python3_13 )"~n',
+      [Eapi]),
+    close(Out)),
+  ebuildtest:script(Script),
+  process_create(Script, ['--single', Ebuild, Repo],
+                 [stdout(pipe(Stdout)), stderr(pipe(Stderr)), process(Pid)]),
+  set_stream(Stdout, encoding(utf8)),
+  set_stream(Stderr, encoding(utf8)),
+  setup_call_cleanup(
+    true,
+    ( read_string(Stdout, _, Output),
+      read_string(Stderr, _, ErrText)
+    ),
+    ( catch(close(Stdout), _, true),
+      catch(close(Stderr), _, true)
+    )),
+  process_wait(Pid, exit(0), [timeout(10)]),
+  ErrText == "",
+  ebuildtest:metadata_line(Output, 'MASKED_USE', Line).
+
+
+%! ebuildtest:metadata_line(+Output, +Key, -Value) is semidet.
+%
+% Value of one KEY= line in ebuild-depend.sh output.
+
+ebuildtest:metadata_line(Output, Key, Value) :-
+  split_string(Output, "\n", "", Lines),
+  atom_concat(Key, '=', Prefix),
+  member(Line, Lines),
+  atom_string(Prefix, PrefixS),
+  string_concat(PrefixS, ValueS, Line),
+  !,
+  atom_string(Value, ValueS).
+
+
+:- begin_tests(ebuild_masked_use).
+
+test(declared_for_10_pre, [true(Line == '!perforce? ( python_single_target_python3_13 ) from_eclass')]) :-
+  ebuildtest:masked_use_metadata('10-pre', Line).
+
+test(dropped_for_eapi_8, [true(Line == '')]) :-
+  ebuildtest:masked_use_metadata('8', Line).
+
+test(dropped_for_bare_10, [true(Line == '')]) :-
+  ebuildtest:masked_use_metadata('10', Line).
+
+:- end_tests(ebuild_masked_use).

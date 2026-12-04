@@ -45,6 +45,8 @@ ___eapi_has_RDEPEND_DEPEND_fallback()                            [[ ${1-${EAPI-0
 ___eapi_has_SYSROOT()                                            [[ ${1-${EAPI-0}} != [0-6] ]]
 ___eapi_has_accumulated_PROPERTIES()                             [[ ${1-${EAPI-0}} != [0-7] ]]
 ___eapi_has_accumulated_RESTRICT()                               [[ ${1-${EAPI-0}} != [0-7] ]]
+# Experimental EAPI 10-pre only (bug 790422). "10" does not match.
+___eapi_has_MASKED_USE()                                         [[ ${1-${EAPI-0}} == 10-pre ]]
 ___eapi_has_prefix_variables()                                   [[ ${1-${EAPI-0}} != [0-2] ]]
 
 ___eapi_has_assert()                                             [[ ${1-${EAPI-0}} == [0-8] ]]
@@ -378,7 +380,7 @@ inherit() {
 	local __export_funcs_var
 	local location potential_location repo_location x
 	local B_IUSE B_IUSE_RUNTIME B_REQUIRED_USE B_DEPEND B_RDEPEND
-	local B_PDEPEND B_BDEPEND B_IDEPEND B_PROPERTIES B_RESTRICT
+	local B_PDEPEND B_BDEPEND B_IDEPEND B_PROPERTIES B_RESTRICT B_MASKED_USE
 
 	while [[ "${1}" ]]; do
 		location=""
@@ -398,17 +400,18 @@ inherit() {
 		set -f
 
 	unset B_IUSE B_IUSE_RUNTIME B_REQUIRED_USE B_DEPEND B_RDEPEND
-	unset B_PDEPEND B_BDEPEND B_IDEPEND B_PROPERTIES B_RESTRICT
+	unset B_PDEPEND B_BDEPEND B_IDEPEND B_PROPERTIES B_RESTRICT B_MASKED_USE
 	[[ -v IUSE         ]] && B_IUSE="${IUSE}"
 	[[ -v IUSE_RUNTIME ]] && B_IUSE_RUNTIME="${IUSE_RUNTIME}"
 		[[ -v REQUIRED_USE ]] && B_REQUIRED_USE="${REQUIRED_USE}"
+		[[ -v MASKED_USE ]] && B_MASKED_USE="${MASKED_USE}"
 		[[ -v DEPEND       ]] && B_DEPEND="${DEPEND}"
 		[[ -v RDEPEND      ]] && B_RDEPEND="${RDEPEND}"
 		[[ -v PDEPEND      ]] && B_PDEPEND="${PDEPEND}"
 		[[ -v BDEPEND      ]] && B_BDEPEND="${BDEPEND}"
 		[[ -v IDEPEND      ]] && B_IDEPEND="${IDEPEND}"
 		unset IUSE IUSE_RUNTIME REQUIRED_USE DEPEND RDEPEND PDEPEND
-	unset BDEPEND IDEPEND
+	unset BDEPEND IDEPEND MASKED_USE
 
 		if ___eapi_has_accumulated_PROPERTIES; then
 			[[ -v PROPERTIES ]] && B_PROPERTIES=${PROPERTIES}
@@ -428,6 +431,7 @@ inherit() {
 		[[ -v IUSE         ]] && E_IUSE+="${E_IUSE:+ }${IUSE}"
 	[[ -v IUSE_RUNTIME ]] && E_IUSE_RUNTIME+="${E_IUSE_RUNTIME:+ }${IUSE_RUNTIME}"
 		[[ -v REQUIRED_USE ]] && E_REQUIRED_USE+="${E_REQUIRED_USE:+ }${REQUIRED_USE}"
+		[[ -v MASKED_USE ]] && E_MASKED_USE+="${E_MASKED_USE:+ }${MASKED_USE}"
 		[[ -v DEPEND       ]] && E_DEPEND+="${E_DEPEND:+ }${DEPEND}"
 		[[ -v RDEPEND      ]] && E_RDEPEND+="${E_RDEPEND:+ }${RDEPEND}"
 		[[ -v PDEPEND      ]] && E_PDEPEND+="${E_PDEPEND:+ }${PDEPEND}"
@@ -437,6 +441,7 @@ inherit() {
 	[[ -v B_IUSE ]] && IUSE="${B_IUSE}" || unset IUSE
 	[[ -v B_IUSE_RUNTIME ]] && IUSE_RUNTIME="${B_IUSE_RUNTIME}" || unset IUSE_RUNTIME
 	[[ -v B_REQUIRED_USE ]] && REQUIRED_USE="${B_REQUIRED_USE}" || unset REQUIRED_USE
+		[[ -v B_MASKED_USE ]] && MASKED_USE="${B_MASKED_USE}" || unset MASKED_USE
 		[[ -v B_DEPEND ]] && DEPEND="${B_DEPEND}" || unset DEPEND
 		[[ -v B_RDEPEND ]] && RDEPEND="${B_RDEPEND}" || unset RDEPEND
 		[[ -v B_PDEPEND ]] && PDEPEND="${B_PDEPEND}" || unset PDEPEND
@@ -494,7 +499,9 @@ __process_ebuild() {
 
 	unset EAPI DEPEND RDEPEND PDEPEND BDEPEND IDEPEND SLOT SRC_URI RESTRICT
 	unset HOMEPAGE LICENSE DESCRIPTION KEYWORDS IUSE IUSE_RUNTIME REQUIRED_USE
+	unset MASKED_USE
 	unset PROPERTIES INHERITED ECLASS E_IUSE E_IUSE_RUNTIME E_REQUIRED_USE
+	unset E_MASKED_USE
 	unset E_DEPEND E_RDEPEND E_PDEPEND E_BDEPEND E_IDEPEND
 	unset E_PROPERTIES E_RESTRICT
 	unset PORTAGE_EXPLICIT_INHERIT DEFINED_PHASES
@@ -526,6 +533,7 @@ __process_ebuild() {
 	BDEPEND+="${BDEPEND:+ }${E_BDEPEND}"
 	IDEPEND+="${IDEPEND:+ }${E_IDEPEND}"
 	REQUIRED_USE+="${REQUIRED_USE:+ }${E_REQUIRED_USE}"
+	MASKED_USE+="${MASKED_USE:+ }${E_MASKED_USE}"
 
 	if ___eapi_has_accumulated_PROPERTIES; then
 		PROPERTIES+="${PROPERTIES:+ }${E_PROPERTIES}"
@@ -571,7 +579,11 @@ __process_ebuild() {
 		DEPEND RDEPEND SLOT SRC_URI RESTRICT HOMEPAGE LICENSE
 		DESCRIPTION KEYWORDS INHERITED IUSE REQUIRED_USE PDEPEND BDEPEND
 		EAPI PROPERTIES DEFINED_PHASES IDEPEND INHERIT IUSE_RUNTIME
+		MASKED_USE
 	)
+	if ! ___eapi_has_MASKED_USE; then
+		unset MASKED_USE
+	fi
 	local _key _val
 	for _key in "${_metadata_keys[@]}"; do
 		_val="${!_key}"

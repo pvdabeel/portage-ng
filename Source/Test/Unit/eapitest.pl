@@ -377,6 +377,177 @@ test(iuse_runtime_empty, [true(M == iuse_runtime([]))]) :-
 
 
 % -----------------------------------------------------------------------------
+%  Experimental EAPI 10-pre and MASKED_USE (bug 790422)
+% -----------------------------------------------------------------------------
+
+%! eapitest:masked_terms(+Text, -Terms) is semidet.
+%
+% Parses a MASKED_USE value. Fails when the value is not MASKED_USE syntax.
+
+eapitest:masked_terms(Text, Terms) :-
+  atom_codes(Text, Codes),
+  phrase(eapi:masked_use(t://e, Terms), Codes).
+
+
+%! eapitest:masked_flags(+Text, +Enabled, -Flags) is semidet.
+
+eapitest:masked_flags(Text, Enabled, Flags) :-
+  eapitest:masked_terms(Text, Terms),
+  eapi:masked_use_flags(Terms, Enabled, Flags).
+
+
+%! eapitest:masked_reasons(+Text, +Enabled, -Reasons) is semidet.
+
+eapitest:masked_reasons(Text, Enabled, Reasons) :-
+  eapitest:masked_terms(Text, Terms),
+  eapi:masked_use_reasons(Terms, Enabled, Reasons).
+
+
+:- begin_tests(eapi_experimental).
+
+test(eapi_8_same_version, [nondet]) :-
+  atom_codes('EAPI=8', Codes),
+  eapi:parse(metadata, repo://entry, Codes, eapi([V])),
+  atom_codes('8', Plain),
+  phrase(eapi:version(V), Plain).
+
+test(eapi_10_pre, [nondet]) :-
+  atom_codes('EAPI=10-pre', Codes),
+  eapi:parse(metadata, repo://entry, Codes, eapi([V])),
+  V = version([10], '', 4, 0, [], 0, '10-pre'),
+  eapi:has_masked_use(V),
+  eapi:has_masked_use('10-pre'),
+  eapi:supported_eapi(V),
+  eapi:eapi_at_least(V, 9),
+  eapi:eapi_at_least('10-pre', 10).
+
+test(eapi_9_pre1_supported, [nondet]) :-
+  atom_codes('EAPI=9-pre1', Codes),
+  eapi:parse(metadata, repo://entry, Codes, eapi([V])),
+  eapi:eapi_number(V, 9),
+  eapi:supported_eapi('9-pre1'),
+  eapi:eapi_at_least('9-pre1', 9),
+  \+ eapi:has_masked_use('9-pre1'),
+  \+ eapi:has_masked_use(V).
+
+test(bare_10_known_not_supported, [nondet]) :-
+  atom_codes('EAPI=10', Codes),
+  eapi:parse(metadata, repo://entry, Codes, eapi([V])),
+  eapi:eapi_number(V, 10),
+  eapi:eapi_at_least(10, 10),
+  eapi:eapi_at_least('10', 9),
+  \+ eapi:supported_eapi('10'),
+  \+ eapi:supported_eapi(10),
+  \+ eapi:supported_eapi(V),
+  \+ eapi:has_masked_use('10'),
+  \+ eapi:has_masked_use(V).
+
+test(eapi_11_rejected, [fail]) :-
+  atom_codes('EAPI=11', Codes),
+  eapi:parse(metadata, repo://entry, Codes, eapi(_)).
+
+test(eapi_10_pre_query) :-
+  phrase(eapi:query([select(eapi, equal, V)]), ['eapi=10-pre']),
+  eapi:has_masked_use(V).
+
+:- end_tests(eapi_experimental).
+
+
+:- begin_tests(eapi_masked_use).
+
+test(perforce_targets_masked, [true(Flags == [python_single_target_python3_13])]) :-
+  eapitest:masked_flags('!perforce? ( python_single_target_python3_13 )', [], Flags).
+
+test(perforce_enabled_masks_nothing, [true(Flags == [])]) :-
+  eapitest:masked_flags('!perforce? ( python_single_target_python3_13 )', [perforce], Flags).
+
+test(portage_vectors) :-
+  forall(member(Text-Enabled-Expected, [
+           ''-[a]-[],
+           a-[a]-[a],
+           a-[]-[a],
+           '!a? ( b c )'-[b]-[b, c],
+           '!a? ( b c )'-[a, b]-[],
+           'a? ( b )'-[a, b]-[b],
+           'a? ( b )'-[b]-[],
+           '!a? ( b ) !c? ( d )'-[c, d]-[b],
+           '!a? ( b ) !a? ( c )'-[]-[b, c],
+           '( a b )'-[]-[a, b],
+           '!a? ( b !c? ( d ) )'-[]-[b, d],
+           '!a? ( b !c? ( d ) )'-[c]-[b],
+           '!a? ( b !c? ( d ) )'-[a]-[],
+           '!a? ( b ) !b? ( c )'-[b, c]-[b],
+           '!b? ( c ) !a? ( b )'-[b, c]-[b],
+           '!c? ( d ) !b? ( c ) !a? ( b )'-[b, c, d]-[b],
+           '!c? ( d ) !b? ( c ) !a? ( b )'-[a, b, c, d]-[],
+           '!a? ( b c ) !b? ( c )'-[b, c]-[b, c],
+           'a? ( b ) b? ( c )'-[a, b, c]-[b, c],
+           '!a? ( b ) !b? ( a )'-[a]-[a],
+           '!a? ( b ) !b? ( a )'-[]-[a, b],
+           'a? ( b ) !b? ( a )'-[a, b]-[b],
+           'a? ( a )'-[a]-[a]
+         ]),
+         ( eapitest:masked_flags(Text, Enabled, Flags),
+           Flags == Expected
+         )).
+
+test(reasons) :-
+  eapitest:masked_reasons('a', [], [a-[]]),
+  eapitest:masked_reasons('( a )', [], [a-[]]),
+  eapitest:masked_reasons('!a? ( b c )', [], [b-[minus(a)], c-[minus(a)]]),
+  eapitest:masked_reasons('a? ( b )', [a], [b-[a]]),
+  eapitest:masked_reasons('!a? ( b !c? ( d ) )', [],
+                          [b-[minus(a)], d-[minus(a), minus(c)]]),
+  eapitest:masked_reasons('a? ( ( b? ( c ) ) )', [a, b], [c-[a, b]]),
+  eapitest:masked_reasons('!a? ( c ) !b? ( c )', [a], [c-[minus(b)]]),
+  eapitest:masked_reasons('!a? ( c ) !b? ( c )', [], [c-[minus(a)]]),
+  eapitest:masked_reasons('a? ( b ) !b? ( c )', [a, b, c], [b-[a]]).
+
+test(matchall_declared, [true(Flags == [b, d, f])]) :-
+  eapitest:masked_terms('!a? ( b !c? ( d ) ) e? ( f )', Terms),
+  eapi:masked_use_declared(Terms, Flags).
+
+test(iuse_accepts_declared_flags) :-
+  eapitest:masked_terms('!a? ( b )', Terms),
+  eapi:masked_use_iuse(Terms, [a, b]).
+
+test(iuse_rejects_unknown_flag, [fail]) :-
+  eapitest:masked_terms('!a? ( c )', Terms),
+  eapi:masked_use_iuse(Terms, [a, b]).
+
+test(iuse_rejects_unknown_conditional, [fail]) :-
+  eapitest:masked_terms('!c? ( b )', Terms),
+  eapi:masked_use_iuse(Terms, [a, b]).
+
+test(metadata_key) :-
+  atom_codes('MASKED_USE=!perforce? ( python_single_target_python3_13 )', Codes),
+  eapi:parse(metadata, repo://entry, Codes, masked_use(Terms)),
+  eapi:masked_use_flags(Terms, [], [python_single_target_python3_13]).
+
+test(empty_declaration, [true(Terms == [])]) :-
+  atom_codes('MASKED_USE=', Codes),
+  eapi:parse(metadata, repo://entry, Codes, masked_use(Terms)).
+
+test(rejected_syntax, [forall(member(Text, [
+         '|| ( a b )',
+         '^^ ( a b )',
+         '?? ( a b )',
+         '!a? ( || ( b c ) )',
+         '!a',
+         '-a',
+         '!a? ( !b )',
+         '!a? ( cat/pkg )',
+         '!a? b',
+         '!a? ( b',
+         '!a? ( b ) )',
+         '!a?( b )'
+       ]))]) :-
+  \+ eapitest:masked_terms(Text, _).
+
+:- end_tests(eapi_masked_use).
+
+
+% -----------------------------------------------------------------------------
 %  Reader compressed file tests (GLEP 61)
 % -----------------------------------------------------------------------------
 
@@ -1088,6 +1259,9 @@ test(eapi_grammar_and_helpers_full_coverage, [nondet]) :-
     "HOMEPAGE=https://example.org",
     "IUSE=+a -b c_1+2@3.4",
     "IUSE_RUNTIME=+a -b",
+    "MASKED_USE=!perforce? ( python_single_target_python3_13 )",
+    "EAPI=10-pre",
+    "EAPI=9-pre1",
     "KEYWORDS=* ~amd64_linux -x86-fbsd",
     "LICENSE=MIT || ( GPL-2+ BSD_1.0 )",
     "RDEPEND=cat/pkg",
