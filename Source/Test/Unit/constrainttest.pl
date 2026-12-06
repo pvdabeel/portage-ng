@@ -197,6 +197,15 @@ test(class_inheritance_instantiation_and_destruction, [nondet]) :-
   % Conflicting fact declarations
   context:conflicting(type(a), type(b)),
   context:conflicting(property(f/1, public), property(f/1, private)),
+  % An instance in a temporary module is listed and is removed by its destructor
+  Temp = ctx_tmp,
+  set_module(Temp:class(temporary)),
+  Temp:newinstance(ctx_base),
+  Temp:pub_m(ok),
+  context:instances(ctx_base, Temp),
+  ~Temp,
+  \+ context:instances(ctx_base, Temp),
+  \+ current_predicate(Temp:_),
   % Destruction of static module is rejected; dynamic instance and class succeed
   catch(~set, error(permission_error(destroy, static_context, set), _), true),
   ~ctx_inst,

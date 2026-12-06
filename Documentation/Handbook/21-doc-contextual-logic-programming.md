@@ -113,16 +113,32 @@ instance module are abolished.  Static contexts (built-in Prolog
 modules) cannot be destroyed — attempting to do so raises a
 `permission_error`.
 
+A destroyed instance leaves its emptied module behind.  For
+instances that come and go, make the module temporary before
+anything else refers to it:
+
+```prolog
+set_module(Inst:class(temporary)),
+Inst:newinstance(Class)
+```
+
+The destructor of such an instance hands the module back to the
+system, which removes it.  A clause cannot name a temporary module
+(`tmp1:get_age(Age)` is refused when the clause is compiled), so
+refer to the instance through a variable.  On SWI-Prolog 11, set
+the Prolog flag `gc_code` to `module`; with the default setting
+only the clauses of the instance are removed.
+
 ### Access control and thread safety
 
 The access control mechanism uses **thread-local tokens**.  When an
 external caller invokes a public predicate on an instance, the
-system asserts a `$_token(thread_access)` fact in the instance's
-module.  The guarded implementations of protected and private
-predicates check for this token:
+system asserts a `$_token(Instance)` fact in the `context` module.
+The guarded implementations of protected and private predicates
+check for this token:
 
 - **Public** — the token is asserted before the call and retracted
-  afterwards (via `call_cleanup`).  Any code called during the
+  afterwards (via `setup_call_cleanup`).  Any code called during the
   public predicate's execution can access protected and private
   predicates because the token exists.
 - **Protected** — the guard checks that the token exists.  If it

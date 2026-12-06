@@ -194,8 +194,16 @@ This implementation is thread-safe and supports serialization.
 % verify access and invocation methods. They need to be local to the thread 
 % using the class, otherwise access could be granted to a thread which should 
 % not have had access to a particular clause.
+%
+% A token names the instance it gives access to. Tokens are kept here rather
+% than in the instance, so that handing back a token does not touch an instance
+% that was destroyed in the meantime.
 
 :- thread_local '$_token'/1.
+
+% Instances that live in a temporary context. See newinstance/1.
+
+:- dynamic '$_temporary'/1.
 
 
 % -----------------------------------------------------------------------------
@@ -405,6 +413,17 @@ inherit(Parent) :-
 % Exported, transparent predicate
 %
 % Create an instance from a class.
+%
+% An instance that is destroyed normally leaves its (empty) context behind.
+% An instance that is created in a temporary context is removed from the
+% system by its destructor. To create such an instance, make its context
+% temporary before anything else refers to it:
+%
+%   set_module(Instance:class(temporary)),
+%   Instance:newinstance(Class)
+%
+% A clause cannot name a temporary context, as in `alice:get_age(Age)`. Use a
+% variable that is bound to the instance instead.
 
 newinstance(Class) :-
   this(Context),
@@ -508,7 +527,8 @@ context:freeze(Context) :-
   Destructor =.. [DFunctor|Arguments],
   ( Context:declared(property(DFunctor/Arity, _)) -> Context:Destructor ; true ),
   !,
-  context:destroy(Context).
+  context:destroy(Context),
+  context:destroy_temporary(Context).
 
 
 % -----------------------------------------------------------------------------
@@ -658,7 +678,7 @@ context:newinstance(Context, Constructor) :-
 
 context:newinstance(Context, Constructor) :-
   Constructor =.. [Parent|Arguments],
-  thread_local(Context:'$_token'/1),
+  context:register_temporary(Context),
   context:declare(Context, type(instance(Parent))),
   findall(Predicate, Parent:declared(property(Predicate,_)), List),
   context:inherit_predicates(instance, Context, Parent, List),
@@ -829,14 +849,12 @@ context:assert_predicate_clause(class, Context, Head, Body) :-
 % metaclause keeps the token count balanced for multi-clause public predicates
 % (each tried clause must not assert its own token) and makes nested public
 % calls re-entrancy-counting: every invocation stacks one token, every exit
-% removes one.
+% removes one. See invoke/2.
 
 context:gen_check_invocation(Context, _Parent, public, MetaHead, Code) :-
   context:translate_call(MetaHead,Head),
   Code = (
-           setup_call_cleanup(assertz(Context:'$_token'(thread_access)),
-                              Head,
-                              retract(Context:'$_token'(thread_access)))
+           context:invoke(Context, Head)
          ).
 
 context:gen_check_invocation(_Context, _Parent, protected, MetaHead, Code) :-
@@ -857,6 +875,24 @@ context:gen_check_invocation(_Context, Parent, static, Head, Code) :-
          ).
 
 
+%! invoke(+Context, +Head)
+%
+% Local predicate
+%
+% Call the guarded implementation of a public predicate of an instance, giving
+% the thread an access token for the instance while the call is active.
+%
+% The token is handed back from here rather than from the instance. A call
+% that leaves a choice point hands back its token when the choice point is
+% cut, which may be after the instance is destroyed. Running that cleanup in
+% the destroyed instance would keep its context in the system.
+
+context:invoke(Context, Head) :-
+  setup_call_cleanup(assertz('$_token'(Context)),
+                     Context:Head,
+                     retract('$_token'(Context))).
+
+
 %! gen_check_access(+Property, +Context, +Head, +Body, -Code)
 %
 % Local predicate
@@ -865,8 +901,8 @@ context:gen_check_invocation(_Context, Parent, static, Head, Code) :-
 
 context:gen_check_access(private, Context, Head, Body, Code) :-
   Code = (
-            clause(Context:'$_token'(thread_access), true)
-            ->	( % assertz(Context:'$_token'(thread_access)), 
+            clause(context:'$_token'(Context), true)
+            ->	( % assertz(context:'$_token'(Context)), 
                   % reasoning: only public functions can call protected 
                   % or private functions
                   Body )
@@ -876,8 +912,8 @@ context:gen_check_access(private, Context, Head, Body, Code) :-
 
 context:gen_check_access(protected, Context, Head, Body, Code) :-
   Code = (
-            clause(Context:'$_token'(thread_access), true)
-            ->	( % assertz(Context:'$_token'(thread_access)), 
+            clause(context:'$_token'(Context), true)
+            ->	( % assertz(context:'$_token'(Context)), 
                   % reasoning: only public functions can call protected 
                   % or private functions
                   Body )
@@ -950,6 +986,44 @@ context:destroy_context_clauses(_, []) :- !.
 
 
 % -----------------------------------------------------------------------------
+%  Local helper predicates (temporary instances)
+% -----------------------------------------------------------------------------
+
+%! register_temporary(+Context)
+%
+% Local predicate
+%
+% Remember that a new instance lives in a temporary context, which is the case
+% if its creator made the context temporary. See newinstance/1.
+
+context:register_temporary(Context) :-
+  module_property(Context, class(temporary)),
+  \+ '$_temporary'(Context),
+  !,
+  assertz('$_temporary'(Context)).
+
+context:register_temporary(_).
+
+
+%! destroy_temporary(+Context)
+%
+% Local predicate
+%
+% Hand the context of a destroyed instance back to the system if it is a
+% temporary context. The system removes what is left in the context and the
+% context itself. SWI-Prolog 11 only does so completely if the Prolog flag
+% `gc_code` is `module`. Otherwise it removes the clauses and keeps the rest.
+
+context:destroy_temporary(Context) :-
+  retract('$_temporary'(Context)),
+  !,
+  retractall(system:'$load_context_module'(_, Context, _)),
+  '$destroy_module'(Context).
+
+context:destroy_temporary(_).
+
+
+% -----------------------------------------------------------------------------
 %  Helper predicates (declare, undeclare, conflicting)
 % -----------------------------------------------------------------------------
 
@@ -998,5 +1072,19 @@ context:conflicting(property(Functor/Arity, _), property(Functor/Arity, _)) :- !
 % List instances of a class.
 
 instances(Class,Instance) :-
-  current_module(Instance),
+  context:current_context(Instance),
   clause(Instance:'$__meta'(type(instance(Class))),true).
+
+
+%! current_context(?Context)
+%
+% Local predicate
+%
+% Enumerate contexts. The system does not enumerate temporary contexts.
+
+context:current_context(Context) :-
+  current_module(Context).
+
+context:current_context(Context) :-
+  var(Context),
+  '$_temporary'(Context).
