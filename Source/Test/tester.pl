@@ -93,8 +93,8 @@ tester:test(single_verbose,Name,Repository://Item,Generator,Test,Report,Scroll) 
              call_with_time_limit(T,
                ( stats:increase,
                  stats:percentage(P),
-                 stats:runningtime(Min,Sec),
-                 message:title([Name,' (Single thread): ',P,' processed in ',Min,'m ',Sec,'s']),
+                 stats:runningtime(ElapsedMin,ElapsedSec),
+                 message:title([Name,' (Single thread): ',P,' processed in ',ElapsedMin,'m ',ElapsedSec,'s']),
                  ( Scroll
                  -> message:scroll_notice(['[',P,'] - ', Name,' - ',Repository,'://',Item])
                  ;  message:topheader(['[',P,'] - ',Name,' - ',Repository,'://',Item])
