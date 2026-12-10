@@ -497,9 +497,9 @@ explain:format_assumptions(ProofAVL, ModelAVL, Text) :-
       member(Key, ProofKeys),
       explainer:assumption_content_from_proof_key(Key, Wrapped),
       explainer:assumption_normalize(Wrapped, Normalized),
-      ( Normalized = domain(Content) -> Type = domain
-      ; Normalized = cycle_break(Content) -> Type = cycle_break
-      ; Content = Normalized, Type = other
+      ( Normalized = domain(_) -> Type = domain
+      ; Normalized = cycle_break(_) -> Type = cycle_break
+      ; Type = other
       ),
       ( explainer:why_assumption(ModelAVL, ProofAVL, Key, _AssType, why_assumption(_, _, _, reason(R)))
       -> Reason = R

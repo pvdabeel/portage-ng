@@ -570,7 +570,7 @@ bugs:pending_pages(Location, Files) :-
   bugs:pages_dir(Location, Dir),
   ( exists_directory(Dir)
   -> directory_files(Dir, Names0),
-     include([N]>>file_name_extension(_, json, N), Names0, Names1),
+     include([Name]>>file_name_extension(_, json, Name), Names0, Names1),
      msort(Names1, Names),
      findall(F, ( member(N, Names), os:compose_path(Dir, N, F) ), Files)
   ;  Files = [] ).
