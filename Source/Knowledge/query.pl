@@ -898,10 +898,14 @@ compile_query_compound(all(dependency(D,fetchonly)):A?{C}, Repo://Id,
 %      reset per fallback tier. any_of_config_dep_ok reads it through
 %      candidate:config_candidate_blocked (an arm whose version match lies
 %      outside a learned domain, or whose hard pins have no candidate left
-%      inside one, is not kept; portage-ng#123). A model cached before
+%      inside one, is not kept; portage-ng#123). A choice made before
 %      `ghc < 9.5` was learned must not answer after it.
-%      -> the store's cn_domain/3 entries, as a key-ordered list, are
-%      part of the key (dep_model_learned/1). Config-phase rules read
+%      -> keep all cn_domain/3 entries in key order (dep_model_learned/1)
+%      for any entry with a package choice: a candidate's hard pins can
+%      name packages outside the choice itself. Only a known entry with
+%      no such choices in a regular resolving pass can omit them. Test
+%      the static C/N list, not Selected: a choice can still change
+%      before any of its candidates has been selected. Config-phase rules read
 %      the learned store only through cn_domain — the two readers are
 %      candidate:config_candidate_blocked (via cnselect:apply_learned_domain)
 %      and candidate:learned_pin_miss; the ranking choice criteria do not
@@ -932,15 +936,23 @@ compile_query_compound(all(dependency(D,fetchonly)):A?{C}, Repo://Id,
 %
 % Compute the cache key for a model(dependency) query, or `none` when the
 % query must not be cached (variant exploration active, or non-ground
-% context).
+% proof context).
 
 query:dep_model_key(Repo, Id, Context, Key) :-
   ( \+ query:dep_model_variant_active,
     ground(Context)
   ->
     query:dep_model_assuming(Assuming),
-    query:dep_model_selected_choice_cns(Repo, Id, Selected),
-    query:dep_model_learned(Learned),
+    query:dep_model_choice_cns(Repo, Id, CNs),
+    ( CNs == [],
+      nb_current(prover_rule_module, resolving),
+      \+ resolving:test_rules_active,
+      atom(Repo), atom(Id),
+      cache:ordered_entry(Repo, Id, _, _, _)
+    -> Selected = [], Learned = []
+    ; query:dep_model_selected_choice_cns(CNs, Selected),
+      query:dep_model_learned(Learned)
+    ),
     Key = key(Context, Assuming, Selected, Learned)
   ; Key = none
   ).
@@ -997,6 +1009,7 @@ query:dep_model_assuming(Active) :-
 
 
 %! query:dep_model_selected_choice_cns(+Repo, +Id, -Selected) is det
+%! query:dep_model_selected_choice_cns(+CNs, -Selected) is det
 %
 % The entry's choice-group member C/N pairs that currently have a
 % selected_cn snapshot, each paired with the selected entry ids
@@ -1004,10 +1017,15 @@ query:dep_model_assuming(Active) :-
 % it admits the selected candidate, so a version change must miss the
 % cache (portage-ng#123). Order follows dep_model_choice_cns/3. [] when
 % the entry's dep metadata contains no choice groups, or none of those
-% C/N pairs are selected yet.
+% C/N pairs are selected yet. The key builder already has CNs for
+% hazard 5, so it uses the two-argument form directly.
 
 query:dep_model_selected_choice_cns(Repo, Id, Selected) :-
   query:dep_model_choice_cns(Repo, Id, CNs),
+  query:dep_model_selected_choice_cns(CNs, Selected).
+
+
+query:dep_model_selected_choice_cns(CNs, Selected) :-
   findall(C-N-Entries,
           ( member(C-N, CNs),
             query:dep_model_cn_selected(C-N, Entries)

@@ -92,8 +92,7 @@ test(key_encodes_context_bits_and_sig,
     prover:assuming(unmask,
     query:dep_model_key(testrepo, 'x/y-1', Ctx, key(Ctx, [unmask], [], Learned))).
 
-% Hazard 5: config-time arm rejection reads the learned store, so a
-% learned domain must change the key (portage-ng#123).
+% Hazard 5: outside a resolving pass keep the full learned projection.
 test(key_encodes_learned_store,
      [setup(( stash_selected_cn_snap(Saved),
               ( nb_current(prover_learned_constraints, OldL) -> nb_setval(qt_saved_learned, OldL)
@@ -108,6 +107,62 @@ test(key_encodes_learned_store,
                version_domain(any, [bound(smaller, version([9,5],'',4,0,[],0,'9.5'))]), _),
   query:dep_model_key(testrepo, 'x/y-1', Ctx, key(_, _, _, After)),
   Before \== After.
+
+
+%! dep_key_entry(-Id, +Dependency)
+%
+% Give the resolving rules an indexed entry with one RDEPEND tree.
+
+dep_key_entry(Id, Dependency) :-
+  Id = 'dev-test/consumer-1',
+  assertz(cache:ordered_entry(qtest, Id, 'dev-test', consumer,
+                              version([1], '', 4, 0, [], 0, '1'))),
+  assertz(cache:entry_metadata(qtest, Id, rdepend, Dependency)).
+
+
+%! dep_key_cleanup(+Id)
+%
+% Remove the entry and both levels of dependency-model memoization.
+
+dep_key_cleanup(Id) :-
+  retractall(memo:dep_model_cache_(qtest, Id, _, _, _)),
+  retractall(memo:dep_model_choice_cns_(qtest, Id, _)),
+  retractall(cache:entry_metadata(qtest, Id, _, _)),
+  retractall(cache:ordered_entry(qtest, Id, _, _, _)).
+
+
+test(choice_free_model_reused_after_learning,
+     [setup(dep_key_entry(Id, package_dependency(run,no,'dev-test',lib,none,version_none,[],[]))),
+      cleanup(dep_key_cleanup(Id))]) :-
+  Ctx = [build_with_use:use_state([], [])],
+  Domain = version_domain(any, [bound(smaller, version([2], '', 4, 0, [], 0, '2'))]),
+  prover:with_rule_module(resolving,
+    prover:with_reprove_state(
+      ( query:search(model(dependency(Before,run)):config?{Ctx}, qtest://Id),
+        Before = [_],
+        cnselect:learn_cn_domain('dev-test', lib, any, Domain, true),
+        query:search(model(dependency(After,run)):config?{Ctx}, qtest://Id),
+        Before == After,
+        aggregate_all(count, memo:dep_model_cache_(qtest, Id, run, _, _), 1)
+      ))).
+
+
+% An empty selected-CN snapshot is not an empty choice group. Even a
+% domain on another package can invalidate an arm through its hard pins.
+test(unselected_choice_still_keys_learned_domains,
+     [setup(dep_key_entry(Id, all_of_group([any_of_group([
+              package_dependency(run,no,'dev-test',lib,none,version_none,[],[]),
+              package_dependency(run,no,'dev-test',other,none,version_none,[],[])])]))),
+      cleanup(dep_key_cleanup(Id))]) :-
+  Domain = version_domain(any, [bound(smaller, version([2], '', 4, 0, [], 0, '2'))]),
+  prover:with_rule_module(resolving,
+    prover:with_reprove_state(
+      ( query:dep_model_key(qtest, Id, [], key([], [], [], [])),
+        cnselect:learn_cn_domain('dev-test', compiler, any, Domain, true),
+        query:dep_model_key(qtest, Id, [], key([], [], [], Learned)),
+        Learned == [cn_domain('dev-test', compiler, any)-Domain]
+      ))).
+
 
 % Hazard 5 is cn_domain only: bwu_force / eq_follow are read by
 % resolve-time rules, never while a model is built, so learning one must
