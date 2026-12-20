@@ -21,6 +21,7 @@ Each thread-local predicate caches a different aspect of resolver state:
 | Predicate                          | Cached data                                    |
 |------------------------------------|------------------------------------------------|
 | effective_use_fact/3               | Effective USE set for a repo entry (candidate)  |
+| memo_candidate_use_flag (nbstore)  | Individual candidate flags requested by BWU     |
 | memo_selected_cn_snap (nbstore)    | Selected CN candidates (keyed by C-N)           |
 | memo_blocked_cn_source_snap (nbstore) | Blocked CN sources (keyed by C-N)            |
 | memo_slot_meta_cache (nbstore)     | Slot metadata list per Repo-Id                  |
@@ -159,6 +160,7 @@ clear_caches :-
 
 clear_proof_caches :-
   retractall(memo:effective_use_fact(_, _, _)),
+  nbstore:reset(memo_candidate_use_flag),
   nbstore:reset(memo_selected_cn_snap),
   nbstore:reset(memo_blocked_cn_source_snap),
   nbstore:reset(memo_slot_meta_cache),

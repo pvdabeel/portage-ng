@@ -213,6 +213,73 @@ use_entry_cleanup(Repo://Id) :-
   use_entry_memo_reset(Repo://Id).
 
 
+% -----------------------------------------------------------------------------
+% Candidate USE changes for bracketed dependencies
+% -----------------------------------------------------------------------------
+
+:- begin_tests(use_requested_flags).
+
+%! requested_setup(-Id)
+%
+% One default-off flag and two default-on flags, one of them unrequested.
+
+requested_setup(Id) :-
+  Id = 'dev-test/requested-1',
+  requested_cleanup(Id),
+  assertz(cache:ordered_entry(qtest, Id, 'dev-test', requested,
+                              version([1], '', 4, 0, [], 0, '1'))),
+  assertz(memo:iuse_info_cache_(qtest, Id,
+          iuse_info([qt_off, qt_on, qt_unused], [qt_on, qt_unused]))).
+
+
+%! requested_cleanup(+Id)
+%
+% Remove the synthetic candidate and both forms of its USE memo.
+
+requested_cleanup(Id) :-
+  use_entry_cleanup(qtest://Id),
+  retractall(memo:effective_use_fact(qtest, Id, _)),
+  nbstore:reset(memo_candidate_use_flag).
+
+
+test(only_declared_requests_are_evaluated,
+     [setup(requested_setup(Id)), cleanup(requested_cleanup(Id))]) :-
+  State = use_state([qt_missing, qt_off, qt_off], [qt_on, qt_absent]),
+  use:build_with_use_changes(State, qtest://Id, Changes),
+  Changes == [use_change(qt_off, enable), use_change(qt_off, enable),
+              use_change(qt_on, disable)],
+  nbstore:get(memo_candidate_use_flag, flag(qtest, Id, qt_on), true),
+  nbstore:get(memo_candidate_use_flag, flag(qtest, Id, qt_off), false),
+  \+ nbstore:get(memo_candidate_use_flag, flag(qtest, Id, qt_unused), _),
+  \+ nbstore:get(memo_candidate_use_flag, flag(qtest, Id, qt_missing), _),
+  \+ memo:effective_use_fact(qtest, Id, _),
+  use:entry_effective_use_set(qtest://Id, Full),
+  Full == [qt_on, qt_unused].
+
+
+test(complete_set_takes_precedence,
+     [setup(requested_setup(Id)), cleanup(requested_cleanup(Id))]) :-
+  State = use_state([qt_off], [qt_on]),
+  use:build_with_use_changes(State, qtest://Id, [_, _]),
+  assertz(memo:effective_use_fact(qtest, Id, [qt_off])),
+  use:build_with_use_changes(State, qtest://Id, []).
+
+
+test(next_proof_rechecks_mask_even_when_pinned,
+     [setup(requested_setup(Id)), cleanup(requested_cleanup(Id))]) :-
+  State = use_state([qt_on], []),
+  use:build_with_use_changes(State, qtest://Id, []),
+  setup_call_cleanup(
+    asserta(preference:local_profile_masked_use_flag(qt_on), Ref),
+    memo:with_pinned_knowledge(
+      ( memo:clear_caches,
+        use:build_with_use_changes(State, qtest://Id, [use_change(qt_on, enable)])
+      )),
+    erase(Ref)).
+
+:- end_tests(use_requested_flags).
+
+
 % Joint USE-dep / REQUIRED_USE / profile-hard fail-closed checks
 % (portage-ng#109/#111 — emerge use_dep_unsat class).
 %

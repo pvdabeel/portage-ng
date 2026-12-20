@@ -151,6 +151,31 @@ test(val_all_cases_and_vunify) :-
   \+ feature_unification:unify([plain1], [naf(plain1)], _),
   \+ feature_unification:unify([naf(plain1)], [plain1], _).
 
+
+test(fresh_singleton_shares_the_original_tail) :-
+  Rest = [tag(a), k:[a], tag(a)],
+  feature_unification:unify([other:[b]], Rest, [other:[b]|Pairs]),
+  feature_unification:unify([tag(b)], Rest, [tag(b)|Items]),
+  same_term(Pairs, Rest),
+  same_term(Items, Rest).
+
+
+test(singleton_matches_by_key_and_checks_conflicts) :-
+  feature_unification:unify([k:[b]], [tag, k:[a]], [k:[a, b], tag]),
+  feature_unification:unify([tag], [other, tag, tag], [tag, other]),
+  \+ feature_unification:unify([k:[a]], [k:[minus(a)]], _),
+  \+ feature_unification:unify([tag], [other, naf(tag)], _),
+  \+ feature_unification:unify([naf(tag)], [other, tag], _).
+
+
+test(nonground_singleton_keeps_unification_semantics) :-
+  feature_unification:unify([key(X):[a]], [key(k):[b]], Merged),
+  X == k,
+  Merged == [key(k):[a, b]],
+  feature_unification:unify([tag(a)], [tag(Y)], Items),
+  var(Y),
+  Items == [tag(a), tag(Y)].
+
 :- end_tests(feature_unification_unit).
 
 

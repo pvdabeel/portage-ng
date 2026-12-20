@@ -380,9 +380,9 @@ use:process_bwu_directive(_ParentContext, _Other, State, State) :- !.
 % is `use_change(Flag, enable)` or `use_change(Flag, disable)`.
 % Empty list if no changes are needed.
 %
-% The candidate's IUSE set is fetched once and the flags it does not
-% declare are dropped first; the effective USE set is computed only when
-% a declared flag remains, as the per-flag tests did.
+% Ignore undeclared flags. A dependency usually requests only one or two
+% flags, so evaluate just those unless a complete set is already available.
+% Non-ground lookups keep the full-set path: nbstore keys must be ground.
 
 use:build_with_use_changes(use_state([], []), _, []) :- !.
 use:build_with_use_changes(use_state(Enable, Disable), Repo://Entry, Changes) :-
@@ -391,9 +391,15 @@ use:build_with_use_changes(use_state(Enable, Disable), Repo://Entry, Changes) :-
   use:flags_in_iuse(Disable, IuseSet, Disable1),
   ( Enable1 == [], Disable1 == [] ->
       Changes = []
-  ; use:entry_effective_use_set(Repo://Entry, EnabledSet),
-    use:bwu_enable_changes(Enable1, EnabledSet, Changes, DisableChanges),
-    use:bwu_disable_changes(Disable1, EnabledSet, DisableChanges)
+  ; ( memo:effective_use_fact(Repo, Entry, EnabledSet) ->
+        Source = enabled(EnabledSet)
+    ; atom(Repo), atom(Entry), ground(Enable1), ground(Disable1) ->
+        Source = Repo://Entry
+    ; use:entry_effective_use_set(Repo://Entry, EnabledSet),
+      Source = enabled(EnabledSet)
+    ),
+    use:bwu_flag_changes(Enable1, enable, Source, Changes, DisableChanges),
+    use:bwu_flag_changes(Disable1, disable, Source, DisableChanges, [])
   ).
 
 
@@ -410,31 +416,40 @@ use:flags_in_iuse([F|Fs], IuseSet, Declared) :-
   use:flags_in_iuse(Fs, IuseSet, Declared1).
 
 
-%! use:bwu_enable_changes(+Flags, +EnabledSet, -Changes, ?Tail) is det.
+%! use:bwu_flag_changes(+Flags, +Mode, +Source, -Changes, ?Tail) is det.
 %
-% `use_change(F, enable)` for every flag of Flags not in EnabledSet,
-% as a difference list closed by Tail.
+% Emit only the requested flips, in input order, as a difference list.
 
-use:bwu_enable_changes([], _EnabledSet, Tail, Tail).
-use:bwu_enable_changes([F|Fs], EnabledSet, Changes, Tail) :-
-  ( memberchk(F, EnabledSet) ->
-      Changes = Changes1
-  ; Changes = [use_change(F, enable)|Changes1]
+use:bwu_flag_changes([], _Mode, _Source, Tail, Tail).
+use:bwu_flag_changes([F|Fs], Mode, Source, Changes, Tail) :-
+  ( use:bwu_flag_enabled(Source, F) -> Flip = disable ; Flip = enable ),
+  ( Mode == Flip ->
+      Changes = [use_change(F, Mode)|Rest]
+  ; Changes = Rest
   ),
-  use:bwu_enable_changes(Fs, EnabledSet, Changes1, Tail).
+  use:bwu_flag_changes(Fs, Mode, Source, Rest, Tail).
 
 
-%! use:bwu_disable_changes(+Flags, +EnabledSet, -Changes) is det.
+%! use:bwu_flag_enabled(+Source, +Flag) is semidet.
 %
-% `use_change(F, disable)` for every flag of Flags in EnabledSet.
+% Read a declared flag from the complete set or memoize its candidate
+% reading for this proof. Keep both outcomes separate from effective_use_fact/3:
+% a partial answer must never stand in for the full set. Use the same
+% evaluator as entry_effective_use_set/2, including ABI and USE_EXPAND policy.
 
-use:bwu_disable_changes([], _EnabledSet, []).
-use:bwu_disable_changes([F|Fs], EnabledSet, Changes) :-
-  ( memberchk(F, EnabledSet) ->
-      Changes = [use_change(F, disable)|Changes1]
-  ; Changes = Changes1
+use:bwu_flag_enabled(enabled(EnabledSet), Flag) :-
+  memberchk(Flag, EnabledSet).
+use:bwu_flag_enabled(Repo://Entry, Flag) :-
+  Key = flag(Repo, Entry, Flag),
+  ( nbstore:get(memo_candidate_use_flag, Key, Enabled) ->
+      true
+  ; ( use:candidate_effective_use_enabled_raw(Repo://Entry, Flag) ->
+        Enabled = true
+    ; Enabled = false
+    ),
+    nbstore:put(memo_candidate_use_flag, Key, Enabled)
   ),
-  use:bwu_disable_changes(Fs, EnabledSet, Changes1).
+  Enabled == true.
 
 
 %! use:model_required_use_changes(+ModelKeys, -Changes)
@@ -876,8 +891,8 @@ use:entry_effective_use_set(Repo://Entry, EnabledSet) :-
 %! use:candidate_effective_use_enabled_raw(+RepoEntry, +Use)
 %
 % Raw evaluation of whether Use is enabled for RepoEntry, walking the
-% full priority chain. Not memoized directly -- callers should use
-% entry_effective_use_set/2 instead.
+% full priority chain. Shared by the complete set and the on-demand
+% candidate flag lookup in bwu_flag_enabled/2.
 
 use:candidate_effective_use_enabled_raw(Repo://Entry, Use) :-
   cache:ordered_entry(Repo, Entry, C, N, _),

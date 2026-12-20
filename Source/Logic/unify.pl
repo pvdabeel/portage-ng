@@ -44,7 +44,27 @@ or any domain-specific functors.
 % {L} (intersection semantics), lists (union semantics), or arbitrary
 % terms (normal Prolog unification). Fails when a term and its
 % negation wrapper naf(X) both appear in the merged result.
+%
+% Adding a fresh ground singleton to a ground proof context leaves both
+% sides unmatched. The two hunify passes would return the item followed
+% by the original list, so share that list instead. A pair matches by
+% key; a plain item must have neither a duplicate nor an opposing naf.
+% Check groundness before matching the singleton so an open list is
+% never closed by the fast path.
 
+unify(F1, F2, F3) :-
+  ground(F1),
+  F1 = [Item],
+  is_list(F2),
+  ground(F2),
+  ( Item = Key:_ ->
+      \+ memberchk(Key:_, F2)
+  ; Item \= naf(_),
+    \+ memberchk(Item, F2),
+    \+ memberchk(naf(Item), F2)
+  ),
+  !,
+  F3 = [Item|F2].
 unify(F1, F2, F3) :-
   normalize_ft(F1, N1),
   normalize_ft(F2, N2),
