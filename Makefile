@@ -30,7 +30,7 @@ PREFIX              ?= /usr/local
 SHARE                = $(PREFIX)/share/portage-ng
 STATEDIR             = /var/lib/portage-ng
 
-.PHONY: help check all build install test test-overlay coverage ipcclient clean certs passwordfile certs-check certs-renew
+.PHONY: help check all build install test test-ledger test-overlay coverage ipcclient clean certs passwordfile certs-check certs-renew
 
 # Show this help.
 help:
@@ -97,6 +97,10 @@ test:
 	  "run_tests." \
 	  "halt." | \
 	  ./Source/Application/Wrapper/portage-ng-dev --mode standalone --shell
+
+# Run the standalone ledger PLUnit suite. Does not load the Gentoo tree.
+test-ledger:
+	swipl -q -g "load_files('Ledger/Test/ledgertest.pl', [if(true)]), run_tests, halt." -t "halt(1)"
 
 # Run overlay regression tests (requires loaded overlay repository).
 test-overlay:

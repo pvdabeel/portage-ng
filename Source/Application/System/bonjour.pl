@@ -97,3 +97,11 @@ bonjour:browse_hostnames(Service, Hostnames) :-
 
 bonjour:resolve_hostname(Service, Hostname, Port) :-
   subprocess:dns_sd(resolve, Service, Hostname, Port).
+
+
+%! bonjour:unadvertise(+Service, +Host)
+%
+% Stop advertising Service for Host.
+
+bonjour:unadvertise(Service, Host) :-
+  subprocess:unadvertise(Host, Service).
