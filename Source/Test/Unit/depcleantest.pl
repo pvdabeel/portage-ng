@@ -85,6 +85,51 @@ test(existing_token, [true(V == [pkg://e1, pkg://e2])]) :-
 
 
 % -----------------------------------------------------------------------------
+%  ELF soname tokens
+% -----------------------------------------------------------------------------
+
+:- begin_tests(depclean_elf_sonames).
+
+test(needed_line_sonames, [true(Sonames == ['libacl.so.1', 'libc.so.6'])]) :-
+  depclean:token_needed_sonames(
+    'X86_64;/usr/bin/logrotate;;;libacl.so.1,libc.so.6;x86_64',
+    Sonames).
+
+test(needed_bare_soname, [true(Sonames == ['liborphan.so'])]) :-
+  depclean:token_needed_sonames('liborphan.so', Sonames).
+
+test(provided_line_soname, [true(Soname == 'liborphan.so.1')]) :-
+  depclean:token_provided_soname(
+    'X86_64;/usr/lib64/liborphan.so.1.0;liborphan.so.1;;libc.so.6;x86_64',
+    Soname).
+
+test(executable_line_has_no_soname, [fail]) :-
+  depclean:token_provided_soname(
+    'X86_64;/usr/bin/logrotate;;;libacl.so.1,libc.so.6;x86_64',
+    _).
+
+test(atom_facts_do_not_crash, [true(Broken == [broken(pkg://'dcat/root-1.0', 'liborphan.so.1', [pkg://'dcat/orphan-1.0'])])]) :-
+  Repo = pkg,
+  EntryR = 'dcat/root-1.0',
+  EntryO = 'dcat/orphan-1.0',
+  setup_call_cleanup(
+    ( assertz(cache:entry_metadata(Repo, EntryR, needed_elf2,
+         'X86_64;/usr/bin/root;;;liborphan.so.1;x86_64')),
+      assertz(cache:entry_metadata(Repo, EntryO, needed_elf2,
+         'X86_64;/usr/lib64/liborphan.so.1.0;liborphan.so.1;;libc.so.6;x86_64'))
+    ),
+    ( depclean:build_provides_map([Repo://EntryO], Map),
+      depclean:collect_broken_needed([Repo://EntryR], [Repo://EntryR],
+                                     [Repo://EntryO], Map, Broken)
+    ),
+    ( retractall(cache:entry_metadata(Repo, EntryR, needed_elf2, _)),
+      retractall(cache:entry_metadata(Repo, EntryO, needed_elf2, _))
+    )).
+
+:- end_tests(depclean_elf_sonames).
+
+
+% -----------------------------------------------------------------------------
 %  Full depclean, pkgmoves, distfiles, set, and issue coverage
 % -----------------------------------------------------------------------------
 
@@ -267,14 +312,16 @@ test(depclean_end_to_end_and_helpers, [nondet]) :-
         close(SR)),
       assertz(cache:ordered_entry(Vdb, 'dcat/root-1.0', dcat, root, V1)),
       assertz(cache:entry_metadata(Vdb, 'dcat/root-1.0', slot, slot('0'))),
-      assertz(cache:entry_metadata(Vdb, 'dcat/root-1.0', needed_elf2, ['liborphan.so'])),
+      assertz(cache:entry_metadata(Vdb, 'dcat/root-1.0', needed_elf2,
+        'X86_64;/usr/bin/root;;;liborphan.so.1;x86_64')),
       assertz(cache:ordered_entry(Vdb, 'dcat/dep-1.0', dcat, dep, V1)),
       assertz(cache:entry_metadata(Vdb, 'dcat/dep-1.0', slot, slot('0'))),
       assertz(cache:ordered_entry(Vdb, 'dcat/nokw-1.0', dcat, nokw, V1)),
       assertz(cache:entry_metadata(Vdb, 'dcat/nokw-1.0', slot, slot('0'))),
       assertz(cache:ordered_entry(Vdb, 'dcat/orphan-1.0', dcat, orphan, V1)),
       assertz(cache:entry_metadata(Vdb, 'dcat/orphan-1.0', slot, slot('0'))),
-      assertz(cache:entry_metadata(Vdb, 'dcat/orphan-1.0', provides_elf2, ['liborphan.so'])),
+      assertz(cache:entry_metadata(Vdb, 'dcat/orphan-1.0', needed_elf2,
+        'X86_64;/usr/lib64/liborphan.so.1.0;liborphan.so.1;;libc.so.6;x86_64')),
       assertz(cache:ordered_entry(qtest, 'dcat/root-1.0', dcat, root, V1)),
       assertz(cache:entry_metadata(qtest, 'dcat/root-1.0', slot, slot('0'))),
       assertz(cache:entry_metadata(qtest, 'dcat/root-1.0', keywords, stable(amd64))),
@@ -305,7 +352,7 @@ test(depclean_end_to_end_and_helpers, [nondet]) :-
       depclean:build_provides_map([Vdb://'dcat/orphan-1.0', Vdb://'dcat/dep-1.0'], ProvMap),
       depclean:collect_broken_needed([Vdb://'dcat/root-1.0'], [Vdb://'dcat/root-1.0'],
                                      [Vdb://'dcat/orphan-1.0'], ProvMap,
-                                     [broken(Vdb://'dcat/root-1.0', 'liborphan.so', [Vdb://'dcat/orphan-1.0'])]),
+                                     [broken(Vdb://'dcat/root-1.0', 'liborphan.so.1', [Vdb://'dcat/orphan-1.0'])]),
       with_output_to(string(_),
         ( depclean:run([]),
           depclean:run(['dcat/root'])

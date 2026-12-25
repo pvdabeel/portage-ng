@@ -340,10 +340,104 @@ depclean:dep_term_cn_deps(grouped_package_dependency(_Strength,C,N,PackageDeps),
 % -----------------------------------------------------------------------------
 
 
+%! depclean:elf_values(+RepoEntry, +Key, -Values)
+%
+% Collect every VDB ELF metadata value stored under Key for RepoEntry.
+% The cache keeps one fact per token, so a single query:search/2 answer
+% is one atom. A list value is flattened so older fixtures still work.
+
+depclean:elf_values(Repo://Entry, Key, Values) :-
+  Goal =.. [Key, Value],
+  findall(Value, query:search(Goal, Repo://Entry), Raw),
+  depclean:flatten_elf_values(Raw, Values).
+
+
+%! depclean:flatten_elf_values(+Raw, -Values)
+%
+% Flatten list-valued ELF metadata into a single token list.
+
+depclean:flatten_elf_values([], []).
+depclean:flatten_elf_values([Value|Rest], Values) :-
+  depclean:flatten_elf_values(Rest, Tail),
+  ( is_list(Value) ->
+      append(Value, Tail, Values)
+  ; Values = [Value|Tail]
+  ).
+
+
+%! depclean:token_needed_sonames(+Token, -Sonames)
+%
+% Sonames required by one NEEDED.ELF.2 token. A bare soname is kept as
+% written so a fixture can name the library directly.
+
+depclean:token_needed_sonames(Token, Sonames) :-
+  ( atom(Token),
+    sub_atom(Token, _, _, _, ';') ->
+      sets:needed_token_libs(Token, Sonames)
+  ; atom(Token) ->
+      Sonames = [Token]
+  ; Sonames = []
+  ).
+
+
+%! depclean:token_provided_soname(+Token, -Soname)
+%
+% Soname provided by one PROVIDES.ELF.2 token or by the soname field of
+% a NEEDED.ELF.2 line. Fails when that field is empty, as it is for an
+% executable.
+
+depclean:token_provided_soname(Token, Soname) :-
+  atom(Token),
+  ( sub_atom(Token, _, _, _, ';') ->
+      atomic_list_concat(Fields, ';', Token),
+      nth1(3, Fields, Soname),
+      Soname \== ''
+  ; Soname = Token
+  ).
+
+
+%! depclean:package_provided_sonames(+RepoEntry, -Sonames)
+%
+% Sorted sonames an installed package provides. PROVIDES.ELF.2 is used
+% when the VDB recorded it; otherwise the soname field of each
+% NEEDED.ELF.2 line supplies the same names Portage writes to PROVIDES.
+
+depclean:package_provided_sonames(RepoEntry, Sonames) :-
+  depclean:elf_values(RepoEntry, provides_elf2, ProvidesToks),
+  depclean:elf_values(RepoEntry, needed_elf2, NeededToks),
+  findall(Soname,
+          ( member(Tok, ProvidesToks),
+            depclean:token_provided_soname(Tok, Soname)
+          ),
+          FromProvides),
+  findall(Soname,
+          ( member(Tok, NeededToks),
+            depclean:token_provided_soname(Tok, Soname)
+          ),
+          FromNeeded),
+  append(FromProvides, FromNeeded, All),
+  sort(All, Sonames).
+
+
+%! depclean:package_needed_sonames(+RepoEntry, -Sonames)
+%
+% Sorted sonames an installed package needs.
+
+depclean:package_needed_sonames(RepoEntry, Sonames) :-
+  depclean:elf_values(RepoEntry, needed_elf2, Tokens),
+  findall(Soname,
+          ( member(Tok, Tokens),
+            depclean:token_needed_sonames(Tok, Needed),
+            member(Soname, Needed)
+          ),
+          All),
+  sort(All, Sonames).
+
+
 %! depclean:build_provides_map(+Installed, -Map)
 %
-% Build an assoc mapping each ELF token to the ordered set of pkg://Entry
-% terms that provide it.
+% Build an assoc mapping each provided soname to the ordered set of
+% pkg://Entry terms that provide it.
 
 depclean:build_provides_map(Installed, Map) :-
   empty_assoc(Empty),
@@ -352,11 +446,11 @@ depclean:build_provides_map(Installed, Map) :-
 
 %! depclean:provides_acc(+PkgEntry, +MapIn, -MapOut)
 %
-% Accumulate ELF provides tokens from a single installed package.
+% Accumulate ELF provides sonames from a single installed package.
 
-depclean:provides_acc(VdbRepo://E, In, Out) :-
-  ( query:search(provides_elf2(Provides0), VdbRepo://E) -> true ; Provides0 = [] ),
-  foldl(depclean:provides_tok_put(VdbRepo://E), Provides0, In, Out).
+depclean:provides_acc(PkgEntry, In, Out) :-
+  depclean:package_provided_sonames(PkgEntry, Sonames),
+  foldl(depclean:provides_tok_put(PkgEntry), Sonames, In, Out).
 
 
 %! depclean:provides_tok_put(+Pkg, +Token, +MapIn, -MapOut)
@@ -377,11 +471,11 @@ depclean:provides_tok_put(Pkg, Tok, In, Out) :-
 % if the removable set is unmerged (no remaining provider in the kept set).
 
 depclean:collect_broken_needed(Kept, KeptSet, RemovableSet, ProvidesMap, BrokenPairs) :-
-  findall(broken(VdbRepo://E, Tok, RemovedProviders),
+  findall(broken(VdbRepo://E, Soname, RemovedProviders),
           ( member(VdbRepo://E, Kept),
-            ( query:search(needed_elf2(Needed0), VdbRepo://E) -> true ; Needed0 = [] ),
-            member(Tok, Needed0),
-            get_assoc(Tok, ProvidesMap, ProvidersAll),
+            depclean:package_needed_sonames(VdbRepo://E, Sonames),
+            member(Soname, Sonames),
+            get_assoc(Soname, ProvidesMap, ProvidersAll),
             ord_intersection(ProvidersAll, RemovableSet, RemovedProviders),
             RemovedProviders \== [],
             ord_intersection(ProvidersAll, KeptSet, RemainingProviders),
